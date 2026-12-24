@@ -20,3 +20,8 @@ Desktop.ini
 
 # Claude Code (configurações locais)
 .claude/settings.local.json
+
+# Interface
+node_modules/
+dist/
+src-tauri/gen/

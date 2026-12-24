@@ -1,0 +1,29 @@
+/** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
+export const texts = {
+  dropTitle: "Solte um CBZ aqui",
+  dropHint: "O Tankō gera um Livro em MOBI para o Kindle.",
+  choose: "Escolher arquivo",
+  chooseOther: "Escolher outro",
+  dialogTitle: "Escolher um CBZ",
+  dialogFilter: "Mangá em CBZ",
+  onlyOne: "Por enquanto é um arquivo de cada vez. Fiquei com o primeiro.",
+  destination: "O Livro vai para a pasta Tankō, em Documentos.",
+  convert: "Converter",
+  converting: "Convertendo…",
+  progressLabel: "Progresso da conversão",
+  done: "Livro pronto",
+  errors: {
+    sourceNotFound: () => "Não achei este arquivo. Ele pode ter sido movido ou apagado.",
+    unsupportedSource: () => "Por enquanto o Tankō só abre arquivos CBZ.",
+    unreadableSource: () => "Não consegui ler este CBZ. Ele pode estar danificado.",
+    passwordProtected: () => "Este CBZ tem senha. Extraia e compacte de novo sem senha.",
+    noImages: () => "Não há imagens JPEG, PNG ou WebP neste CBZ.",
+    unsupportedImage: (name: string) =>
+      `A imagem “${name}” é de um tipo não aceito. Use JPEG, PNG ou WebP.`,
+    corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
+    write: () => "Não consegui gravar o Livro. Confira o espaço em disco e a pasta Documentos.",
+    converter: () => "O conversor falhou ao gerar o Livro.",
+    unexpected: () => "Algo deu errado na conversão.",
+  },
+  detail: "Detalhe técnico",
+};

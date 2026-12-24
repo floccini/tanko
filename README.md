@@ -1,4 +1,4 @@
-# manga-kindle
+# Tankō
 
 App para Windows, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
@@ -6,6 +6,6 @@ App para Windows, feito em Rust, que converte mangás de vários formatos para o
 
 ## Objetivo do MVP
 
-- **Entrada:** CBZ, CBR, ZIP e pastas de imagens
-- **Saída:** AZW3 (envio por USB) e EPUB (Send to Kindle)
+- **Entrada:** CBZ, ZIP, imagens e pastas de imagens
+- **Saída:** MOBI ou AZW3 (USB) e EPUB (Send to Kindle)
 - **Primeiro modelo suportado:** Kindle Paperwhite

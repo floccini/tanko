@@ -1,4 +1,4 @@
-# manga-kindle
+# Tankō
 
 App para Windows, em Rust, que converte mangás para o Kindle.
 

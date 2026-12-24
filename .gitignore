@@ -1,0 +1,22 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Mangás e livros gerados
+*.cbz
+*.cbr
+*.cb7
+*.epub
+*.azw3
+*.mobi
+
+# Sistema e editores
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
+.vscode/
+
+# Claude Code (configurações locais)
+.claude/settings.local.json

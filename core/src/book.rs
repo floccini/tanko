@@ -11,7 +11,7 @@ use std::{
 
 use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
 
-use crate::{Error, Event, Folders, converter::Converter, epub::EpubWriter, source::Cbz};
+use crate::{Error, Event, Folders, Format, converter::Converter, epub::EpubWriter, source::Cbz};
 
 const JPEG_QUALITY: u8 = 92;
 
@@ -104,6 +104,7 @@ pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Path,
+    format: Format,
     on_event: &mut dyn FnMut(Event),
 ) -> Result<PathBuf, Error> {
     let mut cbz = Cbz::open(source)?;
@@ -135,9 +136,15 @@ pub fn make(
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
-    let built = work.0.join(format!("livro.{}", converter.extension()));
-    converter.convert(&epub_path, &built)?;
-    let path = publish(&built, &folders.books, &title, converter.extension())?;
+    // O EPUB é o próprio Livro; os outros Formatos saem dele.
+    let built = if format == Format::Epub {
+        epub_path
+    } else {
+        let built = work.0.join(format!("livro.{}", format.extension()));
+        converter.convert(&epub_path, &built, format == Format::Azw3)?;
+        built
+    };
+    let path = publish(&built, &folders.books, &title, format.extension())?;
     on_event(Event::Progress { done: total, total });
     Ok(path)
 }

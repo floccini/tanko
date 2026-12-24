@@ -1,7 +1,21 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
   dropTitle: "Solte um CBZ aqui",
-  dropHint: "O Tankō gera um Livro em MOBI para o Kindle.",
+  dropHint: "O Tankō gera um Livro para o Kindle.",
+  formatLabel: "Formato",
+  formats: {
+    mobi: { name: "MOBI", help: "Para copiar para o Kindle pelo cabo USB." },
+    azw3: {
+      name: "AZW3",
+      help: "Também por cabo USB. Se a Capa não aparecer no Kindle, use MOBI.",
+    },
+    epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
+  },
+  formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
+  sendToKindle: "Abrir o Send to Kindle",
+  sendToKindleTooLarge:
+    "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
+  sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   choose: "Escolher arquivo",
   chooseOther: "Escolher outro",
   dialogTitle: "Escolher um CBZ",

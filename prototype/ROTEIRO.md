@@ -1,18 +1,31 @@
-# Roteiro de conferência no Paperwhite 2026 (issue #3)
+# Roteiro de conferência no Paperwhite (issue #3)
 
-São três arquivos com as mesmas imagens: a Capa, as Páginas 1 a 8 e dois Capítulos, da direita para a esquerda.
+Há um jogo de três arquivos para cada tela, com o mesmo conteúdo: a Capa, as Páginas 1 a 8 e dois Capítulos, da direita para a esquerda. Use só o jogo do seu aparelho.
 
-| Arquivo | Título na biblioteca | Como passar |
-|---|---|---|
-| `tanko-teste-mobi.mobi` | Teste MOBI - Tankō | USB |
-| `tanko-teste-azw3.azw3` | Teste AZW3 - Tankō | USB |
-| `tanko-teste-epub.epub` | Teste EPUB - Tankō | Send to Kindle |
+| Seu Kindle | Como reconhecer | Tela | Zip | Arquivos |
+|---|---|---|---|---|
+| Paperwhite de 2018 (10ª geração) | 6", porta **micro-USB** | 1072×1448 | `tanko-prototipo-pw10.zip` | `tanko-teste-pw10-*` |
+| Paperwhite de 2021 (11ª geração) | 6,8", porta **USB-C** | 1236×1648 | `tanko-prototipo-pw11.zip` | `tanko-teste-pw11-*` |
+| Paperwhite 2026 | o mais novo | 1272×1696 (a confirmar) | `tanko-prototipo.zip` | `tanko-teste-mobi.mobi` etc. |
+
+Os títulos na biblioteca são "Teste MOBI - Tankō", "Teste AZW3 - Tankō" e "Teste EPUB - Tankō", com `PW10` ou `PW11` antes do traço nos jogos antigos. O `.mobi` e o `.azw3` vão por USB; o `.epub`, pelo Send to Kindle.
+
+## O que um teste no Paperwhite de 2018 ou 2021 não prova
+
+Ele mostra se o `kindling-mobi` gera Livros que um Kindle abre e lê, mas não substitui o teste no de 2026:
+
+- a resolução real da tela do 2026 e, com ela, margens, sangria e nitidez nele;
+- se a Capa aparece na biblioteca do 2026, que é o ponto do ADR 0003;
+- o que o 2026 faz com a Página pesada (metade da resolução ou o original);
+- zoom por quadro, índice e sair do Livro, que podem mudar com o aparelho e a versão do sistema.
+
+Os ADRs 0002 e 0003 e a issue #3 falam do Paperwhite 2026. Aceitá-los com base no aparelho antigo é uma decisão sua.
 
 ## Como passar os arquivos
 
 **MOBI e AZW3, por USB**
 
-1. Ligue o Kindle ao computador com o cabo. Ele aparece no Explorador de Arquivos (nos modelos recentes, como um aparelho, sem letra de unidade).
+1. Ligue o Kindle ao computador com o cabo. Ele aparece no Explorador de Arquivos, como uma unidade ou, nos modelos recentes, como um aparelho.
 2. Copie os dois arquivos para a pasta `documents`.
 3. Desconecte e espere os dois aparecerem na biblioteca.
 

@@ -4,9 +4,15 @@
 use std::io::{Cursor, Write};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use crate::pages::{H, Page, W};
+use crate::pages::{Page, Screen};
 
-pub fn build(pages: &[Page], title: &str, id: &str) -> zip::result::ZipResult<Vec<u8>> {
+pub fn build(
+    pages: &[Page],
+    screen: Screen,
+    title: &str,
+    id: &str,
+) -> zip::result::ZipResult<Vec<u8>> {
+    let Screen { w, h } = screen;
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -46,8 +52,8 @@ pub fn build(pages: &[Page], title: &str, id: &str) -> zip::result::ZipResult<Ve
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
-<head><title>{name}</title><meta name="viewport" content="width={W}, height={H}"/><link rel="stylesheet" type="text/css" href="style.css"/></head>
-<body><div><img src="images/p{i:03}.jpg" alt="{name}" width="{W}" height="{H}"/></div></body>
+<head><title>{name}</title><meta name="viewport" content="width={w}, height={h}"/><link rel="stylesheet" type="text/css" href="style.css"/></head>
+<body><div><img src="images/p{i:03}.jpg" alt="{name}" width="{w}" height="{h}"/></div></body>
 </html>"#
         );
         add(&format!("OEBPS/p{i:03}.xhtml"), xhtml.as_bytes(), deflated)?;
@@ -89,7 +95,7 @@ pub fn build(pages: &[Page], title: &str, id: &str) -> zip::result::ZipResult<Ve
 <meta property="rendition:spread">none</meta>
 <meta name="cover" content="img000"/>
 <meta name="fixed-layout" content="true"/>
-<meta name="original-resolution" content="{W}x{H}"/>
+<meta name="original-resolution" content="{w}x{h}"/>
 <meta name="book-type" content="comic"/>
 <meta name="primary-writing-mode" content="horizontal-rl"/>
 <meta name="zero-gutter" content="true"/>

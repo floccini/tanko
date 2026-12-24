@@ -1,10 +1,22 @@
 //! Protótipo descartável (issue #2): o mesmo mangá curto em MOBI, AZW3 e EPUB,
-//! para decidir os ADRs 0002 e 0003 em um Paperwhite 2026.
+//! para decidir os ADRs 0002 e 0003. O alvo é o Paperwhite 2026; há cópias
+//! para os Paperwhites anteriores, para testar enquanto ele não é o aparelho à mão.
 
 mod epub;
 mod pages;
 
+use pages::Screen;
 use std::{error::Error, fs, path::Path};
+
+/// Marca no nome do arquivo, marca no título e tela.
+const DEVICES: [(&str, &str, Screen); 3] = [
+    // Paperwhite 2026 (número do KCC, a confirmar no aparelho).
+    ("", "", Screen { w: 1272, h: 1696 }),
+    // 10ª geração (6", micro-USB).
+    ("pw10-", " PW10", Screen { w: 1072, h: 1448 }),
+    // 11ª geração (6,8", USB-C).
+    ("pw11-", " PW11", Screen { w: 1236, h: 1648 }),
+];
 
 fn kindle(epub_bytes: &[u8], output: &Path, kf8_only: bool) -> Result<(), Box<dyn Error>> {
     let input = output.with_extension("tmp.epub");
@@ -35,33 +47,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = std::env::args().nth(1).unwrap_or_else(|| "saida".into());
     let out = Path::new(&out);
     fs::create_dir_all(out)?;
-    let pages = pages::all();
-    for (i, page) in pages.iter().enumerate() {
-        println!("imagem {i}: {} KB", page.jpeg.len() / 1024);
-        // Fora a Página pesada, nada pode ser recomprimido pelo conversor:
-        // os três Formatos precisam levar exatamente as mesmas imagens.
-        assert_eq!(
-            page.jpeg.len() > pages::KINDLING_LIMIT,
-            page.heavy,
-            "imagem {i}"
-        );
-    }
-
-    for (format, extension) in [("MOBI", "mobi"), ("AZW3", "azw3"), ("EPUB", "epub")] {
-        // Título e identificador próprios: os três convivem na biblioteca.
-        let title = format!("Teste {format} - Tankō");
-        let book = epub::build(&pages, &title, &format!("urn:tanko:prototipo:{extension}"))?;
-        let path = out.join(format!("tanko-teste-{extension}.{extension}"));
-        if extension == "epub" {
-            fs::write(&path, book)?;
-        } else {
-            kindle(&book, &path, extension == "azw3")?;
+    for (tag, label, screen) in DEVICES {
+        let pages = pages::all(screen);
+        for (i, page) in pages.iter().enumerate() {
+            println!("imagem {i}: {} KB", page.jpeg.len() / 1024);
+            // Fora a Página pesada, nada pode ser recomprimido pelo conversor:
+            // os três Formatos precisam levar exatamente as mesmas imagens.
+            assert_eq!(
+                page.jpeg.len() > pages::KINDLING_LIMIT,
+                page.heavy,
+                "imagem {i}"
+            );
         }
-        println!(
-            "{}: {} KB",
-            path.display(),
-            fs::metadata(&path)?.len() / 1024
-        );
+
+        for (format, extension) in [("MOBI", "mobi"), ("AZW3", "azw3"), ("EPUB", "epub")] {
+            // Título e identificador próprios: os três convivem na biblioteca.
+            let title = format!("Teste {format}{label} - Tankō");
+            let book = epub::build(
+                &pages,
+                screen,
+                &title,
+                &format!("urn:tanko:prototipo:{tag}{extension}"),
+            )?;
+            let path = out.join(format!("tanko-teste-{tag}{extension}.{extension}"));
+            if extension == "epub" {
+                fs::write(&path, book)?;
+            } else {
+                kindle(&book, &path, extension == "azw3")?;
+            }
+            println!(
+                "{}: {} KB",
+                path.display(),
+                fs::metadata(&path)?.len() / 1024
+            );
+        }
     }
     Ok(())
 }

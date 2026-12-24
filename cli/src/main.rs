@@ -21,14 +21,22 @@ fn main() -> ExitCode {
         work: std::env::temp_dir().join("tanko-cli"),
     });
     let mut code = ExitCode::SUCCESS;
-    core.execute(Command::Convert { source }, |event| match event {
-        Event::Started { title } => eprintln!("Convertendo {title}"),
-        Event::Progress { done, total } => eprintln!("{done}/{total}"),
-        Event::Completed { book } => eprintln!("Pronto: {}", book.display()),
-        Event::Failed { error } => {
+    let mut report = |event| match event {
+        Event::Added { title, .. } => eprintln!("Convertendo {title}"),
+        Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
+        Event::Completed { book, .. } => eprintln!("Pronto: {}", book.display()),
+        Event::Failed { error, .. } => {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-    });
+        Event::Started { .. } | Event::Removed { .. } => {}
+    };
+    core.execute(
+        Command::Add {
+            sources: vec![source],
+        },
+        &mut report,
+    );
+    core.execute(Command::ConvertQueue, &mut report);
     code
 }

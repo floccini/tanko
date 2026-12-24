@@ -1,0 +1,10 @@
+[package]
+name = "tanko-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tanko-core = { path = "../core" }
+dirs = "6"

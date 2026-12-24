@@ -1,0 +1,17 @@
+[package]
+name = "tanko-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Fixado: a biblioteca é nova e fica isolada em converter.rs (ADR 0002, proposto).
+kindling-mobi = "=0.46.4"
+serde = { version = "1", features = ["derive"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"
+
+[dev-dependencies]
+tempfile = "3"

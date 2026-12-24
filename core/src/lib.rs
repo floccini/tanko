@@ -19,7 +19,6 @@ use serde::Serialize;
 
 pub use error::Error;
 pub use profile::Profile;
-use settings::Settings;
 
 /// Onde o núcleo grava.
 #[derive(Debug, Clone)]
@@ -106,7 +105,7 @@ impl Core {
 
     /// Um Perfil que deixou de existir vale como o padrão.
     fn selected_profile(&self) -> &'static Profile {
-        profile::find(&Settings::load(&self.folders.data).profile).unwrap_or_else(profile::default)
+        profile::find(&settings::load(&self.folders.data).profile).unwrap_or_else(profile::default)
     }
 
     fn profiles(&self) -> Event {
@@ -120,8 +119,8 @@ impl Core {
         if profile::find(&id).is_none() {
             return Err(Error::UnknownProfile { name: id });
         }
-        let mut settings = Settings::load(&self.folders.data);
+        let mut settings = settings::load(&self.folders.data);
         settings.profile = id;
-        settings.save(&self.folders.data)
+        settings::save(&self.folders.data, &settings)
     }
 }

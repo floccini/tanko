@@ -1,42 +1,36 @@
-//! Configurações que permanecem entre sessões.
+//! As escolhas do usuário que valem entre uma sessão e outra.
 
 use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, profile};
+use crate::Error;
 
-const FILE: &str = "settings.json";
+const FILE: &str = "configuracoes.json";
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Campos que faltarem no arquivo ficam com o padrão, para que uma versão nova
+/// do app leia as configurações da anterior.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            profile: profile::default().id.into(),
-        }
-    }
+/// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.
+pub fn load(dir: &Path) -> Settings {
+    fs::read(dir.join(FILE))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
 }
 
-impl Settings {
-    /// Um arquivo ausente ou ilegível vale como as configurações padrão.
-    pub fn load(dir: &Path) -> Self {
-        fs::read(dir.join(FILE))
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self, dir: &Path) -> Result<(), Error> {
-        fs::create_dir_all(dir).map_err(Error::write)?;
-        let data = serde_json::to_vec_pretty(self).map_err(Error::write)?;
-        let partial = dir.join(format!("{FILE}.tmp"));
-        fs::write(&partial, data)
-            .and_then(|()| fs::rename(&partial, dir.join(FILE)))
-            .map_err(Error::write)
-    }
+/// Grava como temporário e renomeia só no fim.
+pub fn save(dir: &Path, settings: &Settings) -> Result<(), Error> {
+    let data = serde_json::to_vec_pretty(settings).map_err(Error::write)?;
+    fs::create_dir_all(dir).map_err(Error::write)?;
+    let partial = dir.join(format!("{FILE}.tmp"));
+    fs::write(&partial, data)
+        .and_then(|()| fs::rename(&partial, dir.join(FILE)))
+        .map_err(Error::write)
 }

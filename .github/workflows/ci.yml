@@ -32,3 +32,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npx tauri build --no-bundle
+      # Para abrir o app sem compilar: baixe na página da execução.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-windows
+          path: target/release/tanko.exe
+          if-no-files-found: error
+          retention-days: 14

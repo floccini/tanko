@@ -27,7 +27,7 @@ fn failure(events: &[Event]) -> Error {
 
 #[test]
 fn a_cbz_becomes_a_right_to_left_fixed_layout_mobi() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "Meu Mangá & Cia v01.cbz",
         &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(90))],
@@ -46,7 +46,7 @@ fn a_cbz_becomes_a_right_to_left_fixed_layout_mobi() {
 
 #[test]
 fn pages_follow_natural_order_and_other_files_are_ignored() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "ordem.cbz",
         &[

@@ -5,7 +5,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen, CircleAlert, CircleCheck, FileArchive } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { convert, type CoreError, type CoreEvent } from "./core";
+import {
+  convert,
+  listProfiles,
+  selectProfile,
+  type CoreError,
+  type CoreEvent,
+} from "./core";
+import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 
 type Status =
@@ -32,6 +39,9 @@ export function App() {
   const [status, setStatus] = useState<Status>({ step: "ready" });
   const [extraIgnored, setExtraIgnored] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
+  const [saving, setSaving] = useState(false);
   // Os eventos de arraste são assinados uma vez; a referência diz se há conversão.
   const busy = useRef(false);
 
@@ -49,6 +59,25 @@ export function App() {
     });
     return () => void unlisten.then((stop) => stop());
   }, [take]);
+
+  const onProfiles = useCallback((event: CoreEvent) => {
+    if (event.type === "profiles") {
+      setProfiles({ list: event.profiles, selected: event.selected });
+    } else if (event.type === "failed") {
+      setStatus({ step: "failed", error: event.error });
+    }
+  }, []);
+
+  useEffect(() => void listProfiles(onProfiles), [onProfiles]);
+
+  async function changeProfile(id: string) {
+    // Mostra a escolha já; o núcleo responde com o que ficou gravado.
+    setProfiles((current) => current && { ...current, selected: id });
+    setSaving(true);
+    await selectProfile(id, onProfiles);
+    await listProfiles(onProfiles);
+    setSaving(false);
+  }
 
   async function choose() {
     const path = await open({
@@ -143,11 +172,20 @@ export function App() {
         </Progress.Root>
       )}
 
-      <footer className="flex items-center justify-between gap-4">
+      <footer className="flex flex-col gap-3">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={!source || converting} onClick={start}>
-          {converting ? texts.converting : texts.convert}
-        </Button>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          {profiles && (
+            <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          <Button
+            className={`${primary} ml-auto`}
+            disabled={!source || converting || saving}
+            onClick={start}
+          >
+            {converting ? texts.converting : texts.convert}
+          </Button>
+        </div>
       </footer>
     </main>
   );

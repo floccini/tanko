@@ -3,17 +3,20 @@
 use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
-    io::{BufWriter, Cursor},
+    io::BufWriter,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
-
-use crate::{Error, Event, Folders, converter::Converter, epub::EpubWriter, source::Cbz};
-
-const JPEG_QUALITY: u8 = 92;
+use crate::{
+    Error, Event, Folders,
+    converter::Converter,
+    epub::EpubWriter,
+    page,
+    profile::{self, Profile},
+    source::Cbz,
+};
 
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
 struct WorkDir(PathBuf);
@@ -35,44 +38,6 @@ impl Drop for WorkDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-/// Devolve o JPEG da Página e o seu tamanho. JPEG entra intacto; os outros
-/// tipos são convertidos. A imagem é decodificada inteira para que um arquivo
-/// corrompido não vire um Livro quebrado.
-fn to_jpeg(name: &str, data: Vec<u8>) -> Result<(Vec<u8>, u32, u32), Error> {
-    let corrupt = || Error::CorruptImage {
-        name: name.to_string(),
-    };
-    let reader = ImageReader::new(Cursor::new(&data))
-        .with_guessed_format()
-        .map_err(|_| corrupt())?;
-    let format = reader.format();
-    let image = reader.decode().map_err(|_| corrupt())?;
-    let (width, height) = (image.width(), image.height());
-    if format == Some(ImageFormat::Jpeg) {
-        return Ok((data, width, height));
-    }
-    // JPEG não tem transparência: o que era transparente fica branco.
-    let rgb = if image.color().has_alpha() {
-        let mut rgba = image.to_rgba8();
-        for pixel in rgba.pixels_mut() {
-            let alpha = u16::from(pixel[3]);
-            for channel in 0..3 {
-                pixel[channel] =
-                    ((u16::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-            }
-        }
-        image::DynamicImage::ImageRgba8(rgba).to_rgb8().into()
-    } else if image.color().has_color() {
-        image::DynamicImage::from(image.to_rgb8())
-    } else {
-        image::DynamicImage::from(image.to_luma8())
-    };
-    let mut jpeg = Vec::new();
-    rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY))
-        .map_err(|_| corrupt())?;
-    Ok((jpeg, width, height))
 }
 
 /// Primeiro nome livre: "Título.mobi", "Título (2).mobi"... Nada é sobrescrito;
@@ -104,6 +69,7 @@ pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Path,
+    profile: &Profile,
     on_event: &mut dyn FnMut(Event),
 ) -> Result<PathBuf, Error> {
     let mut cbz = Cbz::open(source)?;
@@ -116,16 +82,24 @@ pub fn make(
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
-    let mut epub = EpubWriter::new(BufWriter::new(
-        File::create(&epub_path).map_err(Error::write)?,
-    ))?;
+    // No "Original" as imagens ficam como são, e o Livro declara a tela padrão.
+    let screen = profile
+        .screen
+        .or(profile::default().screen)
+        .expect("o Perfil padrão tem tela");
+    let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
+    let mut epub = EpubWriter::new(out, screen)?;
     // Um passo por Página e um para gravar o Livro.
     let total = cbz.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     for page in 0..cbz.len() {
         let (name, data) = cbz.read(page)?;
-        let (jpeg, width, height) = to_jpeg(&name, data)?;
+        let page::Page {
+            jpeg,
+            width,
+            height,
+        } = page::render(&name, data, profile)?;
         jpeg.hash(&mut hash);
         epub.page(&jpeg, width, height)?;
         on_event(Event::Progress {

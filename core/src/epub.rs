@@ -5,16 +5,13 @@ use std::io::{Seek, Write};
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use crate::Error;
-
-/// Tela declarada no Livro, em 3:4. Provisória até os Perfis (issue #7) e a
-/// confirmação no aparelho (issue #3). As imagens não são redimensionadas: cada
-/// uma é encaixada nesta tela, sem distorção, e o Kindle ajusta à sua.
-const SCREEN: (u32, u32) = (1272, 1696);
+use crate::{Error, page::fit};
 
 pub struct EpubWriter<W: Write + Seek> {
     zip: ZipWriter<W>,
     pages: usize,
+    /// Tela declarada no Livro. Cada imagem é encaixada nela, sem distorção.
+    screen: (u32, u32),
 }
 
 fn stored() -> SimpleFileOptions {
@@ -36,10 +33,11 @@ fn escape(text: &str) -> String {
 }
 
 impl<W: Write + Seek> EpubWriter<W> {
-    pub fn new(out: W) -> Result<Self, Error> {
+    pub fn new(out: W, screen: (u32, u32)) -> Result<Self, Error> {
         let mut epub = Self {
             zip: ZipWriter::new(out),
             pages: 0,
+            screen,
         };
         // O mimetype precisa ser a primeira entrada, sem compressão.
         epub.add("mimetype", b"application/epub+zip", stored())?;
@@ -67,13 +65,8 @@ impl<W: Write + Seek> EpubWriter<W> {
     /// Acrescenta a próxima Página. A primeira também é a Capa.
     pub fn page(&mut self, jpeg: &[u8], width: u32, height: u32) -> Result<(), Error> {
         let i = self.pages;
-        let (screen_w, screen_h) = SCREEN;
-        let scale = f64::min(
-            f64::from(screen_w) / f64::from(width),
-            f64::from(screen_h) / f64::from(height),
-        );
-        let w = ((f64::from(width) * scale).round() as u32).clamp(1, screen_w);
-        let h = ((f64::from(height) * scale).round() as u32).clamp(1, screen_h);
+        let (screen_w, screen_h) = self.screen;
+        let (w, h) = fit((width, height), self.screen);
         let (left, top) = ((screen_w - w) / 2, (screen_h - h) / 2);
         let n = i + 1;
         let xhtml = format!(
@@ -96,7 +89,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 
     pub fn finish(mut self, title: &str, id: &str) -> Result<(), Error> {
         let title = escape(title);
-        let (screen_w, screen_h) = SCREEN;
+        let (screen_w, screen_h) = self.screen;
         let (mut manifest, mut spine) = (String::new(), String::new());
         for i in 0..self.pages {
             let cover = if i == 0 {

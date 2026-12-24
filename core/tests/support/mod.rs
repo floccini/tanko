@@ -1,5 +1,8 @@
 //! Fontes geradas na hora e um leitor de MOBI independente do conversor.
 
+// Cada arquivo de teste usa só uma parte.
+#![allow(dead_code)]
+
 use std::{
     fs::File,
     io::{Cursor, Write},
@@ -54,19 +57,37 @@ impl Sandbox {
         path
     }
 
-    pub fn convert(&self, source: &Path) -> Vec<Event> {
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("dados")
+    }
+
+    /// Executa um comando em um núcleo novo, como quem acabou de abrir o app.
+    pub fn execute(&self, command: Command) -> Vec<Event> {
         let core = Core::new(Folders {
             books: self.books(),
             work: self.work(),
+            data: self.data(),
         });
         let mut events = Vec::new();
-        core.execute(
-            Command::Convert {
-                source: source.to_path_buf(),
-            },
-            |e| events.push(e),
-        );
+        core.execute(command, |e| events.push(e));
         events
+    }
+
+    pub fn convert(&self, source: &Path) -> Vec<Event> {
+        self.execute(Command::Convert {
+            source: source.to_path_buf(),
+        })
+    }
+
+    pub fn select(&self, profile: &str) -> Vec<Event> {
+        self.execute(Command::SelectProfile { id: profile.into() })
+    }
+
+    /// Um ambiente em que as imagens entram como são.
+    pub fn original() -> Self {
+        let sandbox = Self::new();
+        sandbox.select("original");
+        sandbox
     }
 
     pub fn files_in(dir: &Path) -> Vec<String> {

@@ -1,0 +1,13 @@
+[package]
+name = "tanko-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+font8x8 = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+kindling-mobi = "=0.46.4"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"

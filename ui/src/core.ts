@@ -12,7 +12,17 @@ export type CoreEvent =
   | { type: "completed"; book: string }
   | { type: "failed"; error: CoreError };
 
-export async function convert(source: string, onEvent: (event: CoreEvent) => void) {
+/** A Fonte é montada pelo núcleo; a tela só a devolve para converter. */
+export type FoundSource = { title: string; folder: boolean; source: Source };
+
+export type Source = { kind: "path"; path: string } | { kind: "images"; paths: string[] };
+
+/** Separa em Fontes o que foi solto ou escolhido de uma vez. */
+export function groupSources(paths: string[]) {
+  return invoke<FoundSource[]>("group_sources", { paths });
+}
+
+export async function convert(source: Source, onEvent: (event: CoreEvent) => void) {
   const channel = new Channel<CoreEvent>();
   channel.onmessage = onEvent;
   try {

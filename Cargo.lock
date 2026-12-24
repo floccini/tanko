@@ -3921,6 +3921,7 @@ dependencies = [
 name = "tanko"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "tanko-core",
  "tauri",
  "tauri-build",

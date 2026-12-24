@@ -5,11 +5,32 @@
 
 use std::path::PathBuf;
 
-use tanko_core::{Command, Core, Event, Folders};
+use serde::Serialize;
+use tanko_core::{Command, Core, Event, Folders, Source};
 use tauri::{AppHandle, Manager, ipc::Channel};
 
+/// Uma Fonte como a tela a mostra.
+#[derive(Serialize)]
+struct FoundSource {
+    title: String,
+    folder: bool,
+    source: Source,
+}
+
 #[tauri::command]
-async fn convert(app: AppHandle, source: PathBuf, on_event: Channel<Event>) -> Result<(), String> {
+fn group_sources(paths: Vec<PathBuf>) -> Vec<FoundSource> {
+    Source::group(paths)
+        .into_iter()
+        .map(|source| FoundSource {
+            title: source.title(),
+            folder: matches!(&source, Source::Path { path } if path.is_dir()),
+            source,
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn convert(app: AppHandle, source: Source, on_event: Channel<Event>) -> Result<(), String> {
     let paths = app.path();
     let folders = Folders {
         books: paths
@@ -35,7 +56,7 @@ async fn convert(app: AppHandle, source: PathBuf, on_event: Channel<Event>) -> R
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![convert])
+        .invoke_handler(tauri::generate_handler![group_sources, convert])
         .run(tauri::generate_context!())
         .expect("não foi possível abrir o Tankō");
 }

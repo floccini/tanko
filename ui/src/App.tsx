@@ -2,10 +2,16 @@ import { Button } from "@base-ui/react/button";
 import { Progress } from "@base-ui/react/progress";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { BookOpen, CircleAlert, CircleCheck, FileArchive } from "lucide-react";
+import { BookOpen, CircleAlert, CircleCheck, FileArchive, Folder, Images } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { convert, type CoreError, type CoreEvent } from "./core";
+import {
+  convert,
+  groupSources,
+  type CoreError,
+  type CoreEvent,
+  type FoundSource,
+} from "./core";
 import { texts } from "./i18n/pt-BR";
 
 type Status =
@@ -19,8 +25,18 @@ const button =
 const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
 const quiet = `${button} border border-line bg-raised hover:border-muted`;
 
-function fileName(path: string) {
+/** O nome do que foi solto: o arquivo ou a pasta, ou a quantidade de imagens. */
+function describe({ source }: FoundSource) {
+  if (source.kind === "images" && source.paths.length > 1) {
+    return texts.imageCount(source.paths.length);
+  }
+  const path = source.kind === "path" ? source.path : source.paths[0];
   return path.split(/[\\/]/).pop() ?? path;
+}
+
+function SourceIcon({ found }: { found: FoundSource }) {
+  const Icon = found.source.kind === "images" ? Images : found.folder ? Folder : FileArchive;
+  return <Icon aria-hidden className="size-10 shrink-0 text-muted" />;
 }
 
 function errorText(error: CoreError) {
@@ -28,41 +44,53 @@ function errorText(error: CoreError) {
 }
 
 export function App() {
-  const [source, setSource] = useState<string | null>(null);
+  const [source, setSource] = useState<FoundSource | null>(null);
   const [status, setStatus] = useState<Status>({ step: "ready" });
   const [extraIgnored, setExtraIgnored] = useState(false);
   const [dragging, setDragging] = useState(false);
   // Os eventos de arraste são assinados uma vez; a referência diz se há conversão.
   const busy = useRef(false);
 
-  const take = useCallback((paths: string[]) => {
+  const take = useCallback(async (paths: string[]) => {
     if (busy.current || paths.length === 0) return;
-    setSource(paths[0]);
-    setExtraIgnored(paths.length > 1);
+    const found = await groupSources(paths);
+    // Uma conversão pode ter começado enquanto a resposta vinha.
+    if (busy.current || found.length === 0) return;
+    setSource(found[0]);
+    setExtraIgnored(found.length > 1);
     setStatus({ step: "ready" });
   }, []);
 
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
       setDragging(payload.type === "enter" || payload.type === "over");
-      if (payload.type === "drop") take(payload.paths);
+      if (payload.type === "drop") void take(payload.paths);
     });
     return () => void unlisten.then((stop) => stop());
   }, [take]);
 
-  async function choose() {
-    const path = await open({
-      title: texts.dialogTitle,
-      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+  // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
+  async function chooseFiles() {
+    const paths = await open({
+      title: texts.filesDialogTitle,
+      multiple: true,
+      filters: [
+        { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
+      ],
     });
-    if (path) take([path]);
+    if (paths) await take(paths);
+  }
+
+  async function chooseFolder() {
+    const path = await open({ title: texts.folderDialogTitle, directory: true });
+    if (path) await take([path]);
   }
 
   async function start() {
     if (!source || busy.current) return;
     busy.current = true;
     setStatus({ step: "converting", done: 0, total: null });
-    await convert(source, (event: CoreEvent) => {
+    await convert(source.source, (event: CoreEvent) => {
       if (event.type === "progress") {
         setStatus({ step: "converting", done: event.done, total: event.total });
       } else if (event.type === "completed") {
@@ -85,9 +113,9 @@ export function App() {
       >
         {source ? (
           <>
-            <FileArchive aria-hidden className="size-10 shrink-0 text-muted" />
+            <SourceIcon found={source} />
             <p className="max-w-full text-lg font-semibold break-all select-text">
-              {fileName(source)}
+              {describe(source)}
             </p>
             {extraIgnored && <p className="text-sm text-muted">{texts.onlyOne}</p>}
           </>
@@ -98,9 +126,14 @@ export function App() {
             <p className="text-sm text-muted">{texts.dropHint}</p>
           </>
         )}
-        <Button className={quiet} disabled={converting} onClick={choose}>
-          {source ? texts.chooseOther : texts.choose}
-        </Button>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button className={quiet} disabled={converting} onClick={chooseFiles}>
+            {texts.chooseFiles}
+          </Button>
+          <Button className={quiet} disabled={converting} onClick={chooseFolder}>
+            {texts.chooseFolder}
+          </Button>
+        </div>
       </section>
 
       <div aria-live="polite">

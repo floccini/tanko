@@ -147,3 +147,12 @@ export async function listImages(id: number) {
 export async function showBook(book: string) {
   await invoke("show_book", { book });
 }
+
+export type UpdateNotice = { type: "downloading" | "ready"; version: string } | { type: "failed" };
+
+/** Procura uma versão nova e a baixa; a instalação acontece quando o app fecha. */
+export async function checkUpdate(onNotice: (notice: UpdateNotice) => void) {
+  const channel = new Channel<UpdateNotice>();
+  channel.onmessage = onNotice;
+  await invoke("check_update", { onNotice: channel });
+}

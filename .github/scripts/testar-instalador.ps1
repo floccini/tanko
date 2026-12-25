@@ -15,6 +15,10 @@ $gerado = @(Get-ChildItem $pasta -Filter '*-setup.exe')
 if ($gerado.Count -ne 1) { throw "Esperava um instalador em $pasta, achei $($gerado.Count)" }
 $instalador = Join-Path $pasta "Tanko_${Versao}_x64-setup.exe"
 Move-Item $gerado[0].FullName $instalador
+# A assinatura da atualização só existe na release, e vale para o nome novo.
+if (Test-Path "$($gerado[0].FullName).sig") {
+    Move-Item "$($gerado[0].FullName).sig" "$instalador.sig"
+}
 
 function Instalar {
     $p = Start-Process $instalador -ArgumentList '/S' -Wait -PassThru

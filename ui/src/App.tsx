@@ -29,6 +29,7 @@ import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
 import { primary, quiet } from "./styles";
+import { UpdateNotice } from "./UpdateNotice";
 
 const formats: Format[] = ["mobi", "azw3", "epub"];
 
@@ -457,6 +458,7 @@ export function App() {
             {converting ? texts.converting : texts.convert}
           </Button>
         </div>
+        <UpdateNotice />
       </footer>
       {edited && (
         <ErrorBoundary

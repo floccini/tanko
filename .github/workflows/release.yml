@@ -30,6 +30,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       versao: ${{ needs.versao.outputs.versao }}
+      assinar: true
+    # A chave do atualizador.
+    secrets: inherit
 
   publicar:
     name: Publicar a release
@@ -38,6 +41,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: tanko-*
@@ -57,5 +61,11 @@ jobs:
             test -f "$arquivo" || { echo "::error::Falta $arquivo"; exit 1; }
             arquivos+=("$arquivo")
           done
+          arquivos+=("pacotes/Tanko_${VERSAO}_universal.app.tar.gz")
+          # O que o app instalado lê para se atualizar. Uma assinatura que não
+          # confere com a chave do app para a publicação.
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          node .github/scripts/latest-json.mjs pacotes "$VERSAO" "$GITHUB_REF_NAME" > latest.json
+          arquivos+=(latest.json)
           gh release create "$GITHUB_REF_NAME" "${arquivos[@]}" \
             --verify-tag --title "Tankō $VERSAO" --generate-notes "${previa[@]}"

@@ -3,10 +3,13 @@
 // Sem janela de console no Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use std::{path::PathBuf, sync::Arc};
 
 use tanko_core::{Command, Core, Event, Folders};
-use tauri::{Manager, State, ipc::Channel};
+use tauri::{Manager, RunEvent, State, ipc::Channel};
+use update::Updates;
 
 const SEND_TO_KINDLE: &str = "https://www.amazon.com.br/sendtokindle";
 
@@ -18,10 +21,16 @@ fn open_send_to_kindle() -> Result<(), String> {
 #[tauri::command]
 async fn execute(
     core: State<'_, Arc<Core>>,
+    updates: State<'_, Updates>,
     command: Command,
     on_event: Channel<Event>,
 ) -> Result<(), String> {
     let core = Arc::clone(&core);
+    let _converting = matches!(
+        command,
+        Command::ConvertQueue { .. } | Command::ConvertAnyway { .. }
+    )
+    .then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.
     tauri::async_runtime::spawn_blocking(move || {
         core.execute(command, |event| {
@@ -50,6 +59,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Updates::default())
         .setup(|app| {
             let paths = app.path();
             // Sem a pasta Documentos registrada no sistema, o app abre assim mesmo.
@@ -66,8 +77,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             execute,
             show_book,
-            open_send_to_kindle
+            open_send_to_kindle,
+            update::check_update
         ])
-        .run(tauri::generate_context!())
-        .expect("não foi possível abrir o Tankō");
+        .build(tauri::generate_context!())
+        .expect("não foi possível abrir o Tankō")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                update::install_on_exit(app);
+            }
+        });
 }

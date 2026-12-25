@@ -35,7 +35,7 @@ O instalador não tem assinatura digital paga, então o Windows pode avisar que 
 
 Faça isso só com o arquivo baixado da página acima.
 
-Para atualizar no Windows, baixe a versão nova e instale por cima: as configurações continuam. Se o computador não tiver o WebView2 (o Windows 11 já vem com ele), o instalador o baixa, e para isso precisa de internet.
+Se o computador não tiver o WebView2 (o Windows 11 já vem com ele), o instalador o baixa, e para isso precisa de internet.
 
 ### Linux (x86_64)
 
@@ -52,6 +52,10 @@ Precisa de uma distribuição do nível do Ubuntu 22.04 ou mais nova.
 3. Em **Ajustes do Sistema > Privacidade e Segurança**, clique em **Abrir Mesmo Assim**. Isso só é pedido na primeira vez.
 
 Faça isso só com o arquivo baixado da página de releases.
+
+### Atualizações
+
+Ao abrir, o Tankō procura uma versão nova, baixa em segundo plano e instala quando você o fecha. A Fila, os Concluídos e as configurações continuam. No Linux isso vale só para o AppImage: com `.deb` ou `.rpm`, instale o pacote novo por cima.
 
 ## Desenvolvimento
 
@@ -79,3 +83,5 @@ git push origin v0.1.0
 ```
 
 O GitHub Actions roda os testes, gera os instaladores de Windows, Linux e macOS e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.
+
+As atualizações são assinadas com os segredos `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, e a chave pública fica em `src-tauri/tauri.conf.json`. Sem a chave privada não dá mais para atualizar os apps já instalados: guarde uma cópia fora do GitHub.

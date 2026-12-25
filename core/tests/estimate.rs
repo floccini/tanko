@@ -14,7 +14,7 @@ use std::{
 
 use image::{ImageFormat, Rgb, RgbImage};
 use support::{Sandbox, add, jpeg, run};
-use tanko_core::{BookId, Command, Core, Estimate, Event, Fit, Format, Web};
+use tanko_core::{BookId, Command, Core, Estimate, Event, Format, Web};
 
 /// Uma imagem cheia de detalhe, que não encolhe como uma lisa.
 fn noisy(seed: u32, width: u32, height: u32) -> Vec<u8> {
@@ -90,18 +90,24 @@ fn the_estimate_is_close_to_the_size_of_the_epub_that_comes_out() {
         "estimou {} e saíram {real}",
         estimated.bytes
     );
-    assert_eq!(estimated.verdict, Fit::Fits);
+    assert_eq!((estimated.parts, estimated.unsure), (1, false));
 }
 
 #[test]
-fn a_book_over_the_send_to_kindle_limit_is_announced() {
-    for (count, verdict) in [(30, Fit::Fits), (38, Fit::Close), (42, Fit::TooLarge)] {
+fn a_book_over_the_send_to_kindle_limit_announces_its_parts() {
+    // Quantas Partes, e se o número é incerto por estar perto do limite.
+    for (count, expected) in [(30, (1, false)), (38, (2, true)), (42, (2, false))] {
         let sandbox = Sandbox::original();
         let source = heavy_folder(&sandbox, count, 5);
 
         let estimated = estimate(&sandbox, &source).unwrap();
 
-        assert_eq!(estimated.verdict, verdict, "{}", estimated.bytes);
+        assert_eq!(
+            (estimated.parts, estimated.unsure),
+            expected,
+            "{}",
+            estimated.bytes
+        );
     }
 }
 

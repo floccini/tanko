@@ -235,6 +235,9 @@ export function BookRow({
             {state.book}
           </p>
         )}
+        {state.step === "done" && state.bookParts.length > 1 && (
+          <p className="text-sm text-muted">{texts.bookParts(state.bookParts.length)}</p>
+        )}
         {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && cable && <CableStatus state={cable} name={book.name} />}
         {state.step === "done" && (

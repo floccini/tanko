@@ -51,11 +51,17 @@ fn main() -> ExitCode {
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
         Event::Completed {
             book,
+            book_parts,
             send_to_kindle,
             missing,
             ..
         } => {
-            eprintln!("Pronto: {}", book.display());
+            if book_parts.is_empty() {
+                eprintln!("Pronto: {}", book.display());
+            }
+            for part in book_parts {
+                eprintln!("Pronto: {}", part.display());
+            }
             if !missing.is_empty() {
                 eprintln!("Páginas faltando: {}", missing.join(", "));
             }

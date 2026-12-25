@@ -1,33 +1,58 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" width="112" alt="Ícone do Tankō">
+
 # Tankō
 
-App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários formatos para o Kindle.
+**Seus mangás e HQs no Kindle, em poucos cliques.**
 
-> O app recebe CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB de imagens, PDF escaneado, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
-> Fonte em `Documentos\Tankō`, ou na pasta que você escolher, com as Páginas ajustadas ao Perfil do
-> Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
-> substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
-> limpar um Concluído não apaga o arquivo. Quando a conversão termina, o sistema mostra uma notificação; no macOS, aceite o pedido de permissão na primeira vez.
-> Com um Kindle que aparece como unidade USB (como o Paperwhite 2018) ligado por cabo, um botão nos
-> Concluídos copia os MOBI e AZW3 para ele, com a Capa. O mesmo botão serve aos Kindles mais novos,
-> que usam MTP, no Linux e no Windows; no macOS o envio a eles fica de fora, e aos outros pode não
-> funcionar. No Linux, se o gerenciador de arquivos já abriu o Kindle, o app o ejeta de lá antes de
-> copiar; quem usa o AppImage talvez precise instalar o `.deb` ou o `.rpm` para ter permissão de
-> abrir o aparelho. O Kindle pode apagar a miniatura da Capa de um Livro copiado por cabo quando
-> se conecta à internet.
-> Título, série, volume, autor e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte, como
-> em `[Autor] Título`) e podem ser corrigidos na Fila. A Capa é a do volume (a do primeiro, em um
-> capítulo avulso), e dá para trocá-la por uma imagem da Fonte ou por um arquivo seu. Para achar a
-> Capa e o autor que o arquivo não diz, o app envia só o nome da série ao [AniList](https://anilist.co)
-> e ao [MangaDex](https://mangadex.org), de onde vêm as capas (dá para desligar em "Avançado"). Sem
-> certeza da obra, a Capa é a primeira imagem e o Livro sem autor sai assinado "Tankō".
-> Dois ou mais Livros da Fila podem ser juntados em um só, com cada Fonte como Capítulo; a ordem pode
-> ser mudada, e a Junção desfeita antes de converter.
+Para Windows, Linux e macOS. Grátis e de código aberto.
 
-## Objetivo do MVP
+[**Baixar**](https://github.com/floccini/tanko/releases/latest) · [Como instalar](#instalar) · [O que ele faz](#o-que-ele-faz)
 
-- **Entrada:** CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB (uma imagem por página, sem DRM), PDF escaneado (uma imagem por página, sem senha), imagens e pastas de imagens. Uma pasta com vários CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB ou PDF põe um Livro por arquivo na Fila
-- **Saída:** MOBI ou AZW3 (USB) e EPUB (Send to Kindle; acima de 200 MB, em Partes)
-- **Primeiro modelo suportado:** Kindle Paperwhite
+</div>
+
+<p align="center">
+  <img src="docs/imagens/fila.png" width="400" alt="A Fila do Tankō com três volumes prontos para converter">
+  <img src="docs/imagens/preview.png" width="400" alt="Preview comparando a página original com a que vai para o Kindle">
+</p>
+
+<p align="center"><sub>Nas imagens: <a href="https://www.peppercarrot.com">Pepper&amp;Carrot</a>, de David Revoy, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub></p>
+
+## Como funciona
+
+1. **Solte os arquivos** na janela.
+2. **Escolha o Kindle** e o formato.
+3. **Converta.** O Livro sai pronto em `Documentos\Tankō`, ou na pasta que você escolher.
+
+## O que ele faz
+
+- **Páginas no tamanho da sua tela**, com Perfis para Paperwhite, Kindle básico, Colorsoft e Scribe.
+- **Feito para mangá:** lê da direita para a esquerda (ou o contrário, para HQ ocidental) e cuida das páginas duplas.
+- **Preview antes/depois:** veja como cada página vai ficar antes de converter.
+- **Capa e autor preenchidos sozinhos**, e você pode corrigir tudo antes de converter.
+- **Junta volumes ou capítulos** em um Livro só, com índice.
+- **Envia para o Kindle por cabo**, direto do app.
+- **Não perde o trabalho:** a Fila e os Concluídos continuam lá quando você reabre o app.
+- **Se atualiza sozinho** (no Linux, só o AppImage).
+
+## Formatos
+
+**Você entrega:** CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB de imagens (sem DRM), PDF escaneado (sem senha), imagens soltas ou pastas. EPUB e PDF precisam ter uma imagem por página. Uma pasta com vários arquivos vira um Livro por arquivo, ou um só, se você pedir.
+
+**Você recebe:**
+
+| Formato | Como chega ao Kindle |
+|---|---|
+| **MOBI** (padrão) | Por cabo USB |
+| **AZW3** | Por cabo USB |
+| **EPUB** | Pelo Send to Kindle; acima de 200 MB, sai em Partes |
+
+## Bom saber
+
+- **Envio por cabo:** funciona com Kindles que aparecem como unidade USB (como o Paperwhite 2018) e, no Windows e no Linux, com os que usam MTP. Se o seu não for reconhecido, copie o arquivo como um pendrive. No Linux, quem usa o AppImage talvez precise instalar o `.deb` ou o `.rpm` para ter permissão de abrir o aparelho.
+- **Capa sumindo:** o Kindle pode apagar a miniatura de um Livro copiado por cabo quando se conecta à internet.
+- **Privacidade:** para achar a Capa e o autor, o app envia só o nome da série ao [AniList](https://anilist.co) e ao [MangaDex](https://mangadex.org). Dá para desligar em "Avançado".
 
 ## Instalar
 
@@ -85,29 +110,8 @@ cargo run -p tanko-cli -- --epub manga.cbz saida  # a mesma conversão, sem tela
 | `src-tauri/` | Casca do app, em Tauri |
 | `ui/` | Interface em React, Tailwind e Base UI |
 
-### CI e instaladores
-
-Cada PR, e cada merge na main, confere no Windows que o app compila e que o lint e os testes passam (`.github/workflows/ci.yml`). Os instaladores não são gerados aí.
-
-Para testar um instalador antes de lançar: **Actions > Gerar o app > Run workflow**, escolha o branch e o sistema (`windows`, `linux`, `macos` ou `todos`) e baixe o arquivo na página da execução. Pela linha de comando:
-
-```sh
-gh workflow run build.yml --ref main -f sistema=windows
-```
-
-O código que só existe no Linux ou no macOS só é compilado aí e na release: antes de lançar, vale rodar com `todos`.
-
-### Lançar uma versão
-
-```sh
-git tag v0.1.0 origin/main
-git push origin v0.1.0
-```
-
-O GitHub Actions roda os testes, gera os instaladores de Windows, Linux e macOS e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.
-
-As atualizações são assinadas com os segredos `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, e a chave pública fica em `src-tauri/tauri.conf.json`. Sem a chave privada não dá mais para atualizar os apps já instalados: guarde uma cópia fora do GitHub.
+CI, instaladores de teste e como lançar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md).
 
 ## Licença
 
-O código do Tankō é MIT (ver `LICENSE`). A leitura de RAR e CBR usa o código do UnRAR, que tem licença própria (`licencas/unrar.txt`) e não pode servir para criar um compactador RAR.
+O código do Tankō é [MIT](LICENSE). A leitura de RAR e CBR usa o código do UnRAR, que tem [licença própria](licencas/unrar.txt) e não pode servir para criar um compactador RAR.

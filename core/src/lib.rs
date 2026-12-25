@@ -10,6 +10,7 @@ mod adjust;
 mod author;
 mod book;
 mod converter;
+mod cover;
 mod destination;
 mod epub;
 mod error;
@@ -25,7 +26,8 @@ mod source;
 mod store;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, hash_map::Entry},
+    fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
@@ -81,9 +83,9 @@ pub enum Command {
     /// Corrige título, série e volume de um Livro que espera na Fila. Um título
     /// vazio volta a ser o nome da Fonte. Responde com [`Event::Edited`].
     Edit { id: BookId, details: Details },
-    /// Escolhe a imagem da Capa, pela chave dada em [`Event::Images`]; `None`
-    /// volta à primeira. Responde com [`Event::Edited`].
-    SetCover { id: BookId, image: Option<String> },
+    /// Escolhe a Capa. Responde com [`Event::Edited`], ou com
+    /// [`Event::Rejected`] se o arquivo escolhido não for uma imagem.
+    SetCover { id: BookId, cover: CoverChoice },
     /// Faz a Junção de dois ou mais Livros que esperam na Fila: um só Livro,
     /// com cada Fonte como Capítulo, em ordem natural dos nomes. Juntar uma
     /// Junção acrescenta as Fontes dela. Responde com [`Event::Joined`].
@@ -97,12 +99,12 @@ pub enum Command {
     Unjoin { id: BookId },
     /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
     ListImages { id: BookId },
-    /// Pede a miniatura de uma imagem como ela ficaria de Capa; sem `image`, a
-    /// da Capa atual. A resposta é [`Event::Thumbnail`].
+    /// Pede a miniatura de uma opção de Capa; sem `cover`, a da Capa atual. A
+    /// resposta é [`Event::Thumbnail`].
     Thumbnail {
         id: BookId,
         #[serde(default)]
-        image: Option<String>,
+        cover: Option<CoverChoice>,
     },
     /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
@@ -123,8 +125,8 @@ pub enum Command {
     /// Lembra o tratamento das Páginas duplas.
     #[serde(rename_all = "camelCase")]
     SetDoublePages { double_pages: DoublePages },
-    /// Liga ou desliga a busca do autor na internet. Ligada, ela vale para os
-    /// Livros que entram sem autor, e responde com [`Event::Edited`].
+    /// Liga ou desliga a busca do autor e da Capa na internet. Ligada, ela vale
+    /// para os Livros que entram depois, e responde com [`Event::Edited`].
     SetAuthorSearch { enabled: bool },
     /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
     /// Vale a partir da próxima conversão.
@@ -141,6 +143,18 @@ pub enum Command {
     ListProfiles,
     /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
     SelectProfile { id: String },
+}
+
+/// De onde vem a Capa de um Livro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "camelCase")]
+pub enum CoverChoice {
+    /// A da internet; sem ela, a primeira imagem da Fonte. É o padrão.
+    Automatic,
+    /// Uma imagem da Fonte, pela chave dada em [`Event::Images`].
+    Page { image: String },
+    /// Um arquivo de imagem do usuário, que é copiado.
+    File { path: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -191,8 +205,8 @@ pub enum Event {
     },
     Thumbnail {
         id: BookId,
-        /// A chave pedida.
-        image: Option<String>,
+        /// A opção pedida.
+        cover: Option<CoverChoice>,
         /// Um JPEG pequeno, em base64.
         jpeg: String,
     },
@@ -200,7 +214,7 @@ pub enum Event {
     /// estava.
     PreviewFailed {
         id: BookId,
-        image: Option<String>,
+        cover: Option<CoverChoice>,
         error: Error,
     },
     /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
@@ -271,8 +285,15 @@ pub struct Info {
     pub details: Details,
     /// O nome com que o Livro aparece no Kindle, feito dos dados acima.
     pub name: String,
-    /// A chave da imagem escolhida para a Capa; `None` é a primeira.
+    /// A chave da imagem da Fonte escolhida para a Capa.
     pub cover: Option<String>,
+    /// Identifica o arquivo do usuário escolhido para a Capa.
+    #[serde(rename = "ownCover")]
+    pub own_cover: Option<String>,
+    /// Identifica a capa achada na internet. Vale quando não há outra
+    /// escolhida; sem nenhuma, a Capa é a primeira imagem.
+    #[serde(rename = "webCover")]
+    pub web_cover: Option<String>,
     /// As Fontes reunidas, em ordem; vazio quando o Livro não é uma Junção.
     pub parts: Vec<Part>,
 }
@@ -347,6 +368,56 @@ pub struct Core {
     saving: Mutex<()>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
+    /// Os Livros com busca em andamento, que a conversão espera.
+    searching: Mutex<HashMap<BookId, usize>>,
+    searched: Condvar,
+}
+
+/// Marca os Livros em busca até ela acabar, mesmo por um pânico.
+struct Searching<'a> {
+    core: &'a Core,
+    ids: HashSet<BookId>,
+}
+
+impl<'a> Searching<'a> {
+    fn new(core: &'a Core, ids: &[BookId]) -> Self {
+        let ids: HashSet<BookId> = ids.iter().copied().collect();
+        let mut searching = core.searching();
+        for &id in &ids {
+            *searching.entry(id).or_default() += 1;
+        }
+        drop(searching);
+        Self { core, ids }
+    }
+
+    fn done(&mut self, id: BookId) {
+        if !self.ids.remove(&id) {
+            return;
+        }
+        let mut searching = self.core.searching();
+        if let Some(count) = searching.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                searching.remove(&id);
+            }
+        }
+        self.core.searched.notify_all();
+    }
+}
+
+impl Drop for Searching<'_> {
+    fn drop(&mut self) {
+        for id in self.ids.clone() {
+            self.done(id);
+        }
+    }
+}
+
+/// O que se procura para um Livro: o nome da série e o volume. Um capítulo sem
+/// volume leva a capa do primeiro.
+fn search_key(details: &Details) -> Option<(String, u32)> {
+    let volume = details.volume.unwrap_or(1);
+    Some((author::search_name(details)?, volume))
 }
 
 /// Libera a Fila se a conversão for interrompida por um pânico.
@@ -373,50 +444,87 @@ impl Core {
             answered: Condvar::new(),
             saving: Mutex::default(),
             web: None,
+            searching: Mutex::default(),
+            searched: Condvar::new(),
         }
     }
 
-    /// Deixa o núcleo procurar na internet o autor que o arquivo não diz.
+    /// Deixa o núcleo procurar na internet a Capa e o autor que o arquivo não
+    /// diz.
     pub fn with_web(mut self, web: impl Web + 'static) -> Self {
         self.web = Some(Box::new(web));
         self
     }
 
-    /// Completa o autor dos Livros que esperam sem ele. Um nome só é procurado
-    /// uma vez, e a primeira falta de resposta encerra a busca.
-    fn find_authors(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
+    /// Completa o autor e a capa da internet dos Livros que esperam sem eles.
+    /// Cada nome é procurado uma vez, e a falta de resposta encerra a busca.
+    fn search_online(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
         let Some(web) = &self.web else { return };
         if settings::load(&self.folders.data).skip_author_search {
             return;
         }
-        let mut found = HashMap::new();
+        let mut searching = Searching::new(self, ids);
+        let wants_author = |entry: &queue::Entry| !entry.edited && entry.details.author.is_empty();
+        let mut works = HashMap::new();
+        let mut covers = Vec::new();
+        // Os autores primeiro: as capas são downloads demorados.
         for &id in ids {
-            let wanted = |entry: &queue::Entry| !entry.edited && entry.details.author.is_empty();
-            let Some(name) = self
+            let wanted = self
                 .queue()
                 .get(id)
-                .filter(|entry| entry.book.is_none() && wanted(entry))
-                .and_then(|entry| author::search_name(&entry.details))
-            else {
+                .filter(|entry| entry.book.is_none())
+                .filter(|entry| wants_author(entry) || entry.web_cover.is_none())
+                .and_then(|entry| search_key(&entry.details));
+            let Some(key) = wanted else {
+                searching.done(id);
                 continue;
             };
-            if !found.contains_key(&name) {
-                let Ok(answer) = author::find(web.as_ref(), &name) else {
+            if !works.contains_key(&key.0) {
+                let Ok(work) = author::find(web.as_ref(), &key.0) else {
                     return;
                 };
-                found.insert(name.clone(), answer);
+                works.insert(key.0.clone(), work);
             }
-            let Some(author) = found[&name].clone() else {
+            let Some(work) = works[&key.0].clone() else {
+                searching.done(id);
                 continue;
             };
             // O usuário pode ter mexido no Livro enquanto a resposta vinha.
             self.correct_if(id, on_event, |entry| {
-                let empty = wanted(entry);
+                let empty = wants_author(entry);
                 if empty {
-                    entry.details.author = author;
+                    entry.details.author = work.author.clone();
                 }
                 empty
             });
+            match work.id {
+                Some(work) => covers.push((id, key, work)),
+                None => searching.done(id),
+            }
+        }
+        let mut images = HashMap::new();
+        for (id, key, work) in covers {
+            let image = match images.entry((work, key.1)) {
+                Entry::Occupied(found) => found.into_mut(),
+                Entry::Vacant(slot) => {
+                    let Ok(image) = cover::find(web.as_ref(), &key.0, work, key.1) else {
+                        return;
+                    };
+                    // O que não abrir como imagem não serve.
+                    slot.insert(image.filter(|image| page::thumbnail("Capa", image, None).is_ok()))
+                }
+            };
+            if let Some(image) = image {
+                self.correct_if(id, on_event, |entry| {
+                    // A série ou o volume podem ter mudado no meio do download.
+                    if entry.web_cover.is_some() || search_key(&entry.details) != Some(key) {
+                        return false;
+                    }
+                    entry.web_cover = cover::store(&self.folders.data, image).ok();
+                    entry.web_cover.is_some()
+                });
+            }
+            searching.done(id);
         }
     }
 
@@ -442,7 +550,7 @@ impl Core {
                     report(saved, &mut on_event);
                 }
                 // Depois de todos aparecerem: a internet pode demorar.
-                self.find_authors(&added, &mut on_event);
+                self.search_online(&added, &mut on_event);
             }
             Command::Remove { id } => {
                 let (removed, saved) = self.change(|queue| queue.remove(id));
@@ -474,33 +582,47 @@ impl Core {
                     None => {}
                 }
                 report(saved, &mut on_event);
-                self.find_authors(&[id], &mut on_event);
+                self.search_online(&[id], &mut on_event);
             }
-            Command::Edit { id, details } => self.correct(id, &mut on_event, |entry| {
-                entry.details = details.cleaned(&entry.source);
-                entry.edited = true;
-            }),
-            Command::SetCover { id, image } => {
-                self.correct(id, &mut on_event, |entry| entry.cover = image);
+            Command::Edit { id, details } => {
+                let mut another = false;
+                self.correct(id, &mut on_event, |entry| {
+                    let before = search_key(&entry.details);
+                    entry.details = details.cleaned(&entry.source);
+                    entry.edited = true;
+                    // Outra série ou outro volume têm outra capa.
+                    another = search_key(&entry.details) != before;
+                    if another {
+                        entry.web_cover = None;
+                    }
+                });
+                if another {
+                    self.search_online(&[id], &mut on_event);
+                }
             }
+            Command::SetCover { id, cover } => self.set_cover(id, cover, &mut on_event),
             Command::Join { ids } => {
                 let (joined, saved) = self.change(|queue| queue.join(&ids));
-                if let Some((entry, replaces)) = joined {
+                let id = joined.map(|(entry, replaces)| {
                     on_event(Event::Joined {
                         id: entry.id,
                         replaces,
                         source: entry.source.path().to_path_buf(),
                         info: entry.info(),
                     });
-                }
+                    entry.id
+                });
                 report(saved, &mut on_event);
+                if let Some(id) = id {
+                    self.search_online(&[id], &mut on_event);
+                }
             }
             Command::Reorder { id, parts } => {
                 self.correct(id, &mut on_event, |entry| entry.reorder(&parts));
             }
             Command::Unjoin { id } => self.unjoin(id, &mut on_event),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
-            Command::Thumbnail { id, image } => self.thumbnail(id, image, &mut on_event),
+            Command::Thumbnail { id, cover } => self.thumbnail(id, cover, &mut on_event),
             Command::ConvertQueue { format } => {
                 let ours = self.queue().run_pending(format);
                 if ours {
@@ -587,6 +709,39 @@ impl Core {
         report(saved, on_event);
     }
 
+    fn set_cover(&self, id: BookId, choice: CoverChoice, on_event: &mut dyn FnMut(Event)) {
+        match choice {
+            CoverChoice::Automatic => self.correct(id, on_event, |entry| {
+                (entry.cover, entry.own_cover) = (None, None);
+            }),
+            CoverChoice::Page { image } => self.correct(id, on_event, |entry| {
+                (entry.cover, entry.own_cover) = (Some(image), None);
+            }),
+            CoverChoice::File { path } => {
+                let image = fs::read(&path)
+                    .ok()
+                    .filter(|image| page::thumbnail("Capa", image, None).is_ok());
+                let Some(image) = image else {
+                    let name = path.file_name().unwrap_or_default();
+                    let name = name.to_string_lossy().into_owned();
+                    let error = Error::UnsupportedImage { name };
+                    return on_event(Event::Rejected { error });
+                };
+                let mut failed = None;
+                self.correct_if(id, on_event, |entry| {
+                    match cover::store(&self.folders.data, &image) {
+                        Ok(name) => (entry.cover, entry.own_cover) = (None, Some(name)),
+                        Err(error) => failed = Some(error),
+                    }
+                    failed.is_none()
+                });
+                if let Some(error) = failed {
+                    on_event(Event::Rejected { error });
+                }
+            }
+        }
+    }
+
     fn unjoin(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
         let (entries, saved) = self.change(|queue| queue.unjoin(id));
         if let Some(entries) = entries {
@@ -626,39 +781,51 @@ impl Core {
             },
             Err(error) => Event::PreviewFailed {
                 id,
-                image: None,
+                cover: None,
                 error,
             },
         });
     }
 
-    fn thumbnail(&self, id: BookId, image: Option<String>, on_event: &mut dyn FnMut(Event)) {
-        let Some((source, cover)) = self
-            .queue()
-            .get(id)
-            .map(|e| (e.source.clone(), e.cover.clone()))
-        else {
+    fn thumbnail(&self, id: BookId, asked: Option<CoverChoice>, on_event: &mut dyn FnMut(Event)) {
+        let Some(entry) = self.queue().get(id).cloned() else {
             return;
         };
         let direction = settings::load(&self.folders.data).reading_direction;
+        let copy = |name: &str| fs::read(cover::path(&self.folders.data, name)).ok();
         let jpeg = preview(|| {
-            let mut pages = Pages::open(&source)?;
-            let wanted = image.as_ref().or(cover.as_ref());
-            let found = wanted.and_then(|key| (0..pages.len()).find(|&i| pages.key(i).0 == *key));
+            let (external, image) = match &asked {
+                None => (entry.external_cover().and_then(copy), entry.cover.as_ref()),
+                Some(CoverChoice::Automatic) => (entry.web_cover.as_deref().and_then(copy), None),
+                Some(CoverChoice::Page { image }) => (None, Some(image)),
+                Some(CoverChoice::File { path }) => {
+                    let data = fs::read(path).map_err(|_| Error::SourceNotFound)?;
+                    (Some(data), None)
+                }
+            };
+            if let Some(data) = external {
+                return page::thumbnail("Capa", &data, None);
+            }
+            let mut pages = Pages::open(&entry.source)?;
+            let found = image.and_then(|key| (0..pages.len()).find(|&i| pages.key(i).0 == *key));
             // Uma Capa que saiu da Fonte dá lugar à primeira, como na conversão.
-            if image.is_some() && found.is_none() {
+            if matches!(asked, Some(CoverChoice::Page { .. })) && found.is_none() {
                 return Err(Error::SourceNotFound);
             }
             let (name, data) = pages.read(found.unwrap_or(0))?;
-            page::thumbnail(&name, &data, direction)
+            page::thumbnail(&name, &data, Some(direction))
         });
         on_event(match jpeg {
             Ok(jpeg) => Event::Thumbnail {
                 id,
-                image,
+                cover: asked,
                 jpeg: BASE64.encode(jpeg),
             },
-            Err(error) => Event::PreviewFailed { id, image, error },
+            Err(error) => Event::PreviewFailed {
+                id,
+                cover: asked,
+                error,
+            },
         });
     }
 
@@ -709,6 +876,10 @@ impl Core {
         let mut queue = self.queue();
         let result = change(&mut queue);
         let saved = store::save(&self.folders.data, queue.entries());
+        // Com dados estragados, não se sabe quais cópias ainda têm dono.
+        if saved.is_ok() && !self.damaged {
+            cover::sweep(&self.folders.data, queue.entries());
+        }
         (result, saved)
     }
 
@@ -747,6 +918,15 @@ impl Core {
         let destination = self.destination();
         let mut for_all = None;
         loop {
+            // Espera a busca da Capa do próximo, para ele não sair sem ela.
+            let upcoming = self.queue().upcoming();
+            if let Some(id) = upcoming {
+                drop(
+                    self.searched
+                        .wait_while(self.searching(), |searching| searching.contains_key(&id))
+                        .unwrap_or_else(PoisonError::into_inner),
+                );
+            }
             let Some(next) = self.queue().next() else {
                 break;
             };
@@ -799,6 +979,10 @@ impl Core {
         let id = next.id;
         // O progresso e a pergunta usam o mesmo destino dos eventos.
         let on_event = std::cell::RefCell::new(on_event);
+        let external_cover = next
+            .external_cover
+            .as_deref()
+            .map(|name| cover::path(&self.folders.data, name));
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
         catch_unwind(AssertUnwindSafe(|| {
             book::make(
@@ -809,6 +993,7 @@ impl Core {
                     source: &next.source,
                     details: &next.details,
                     cover: next.cover.as_deref(),
+                    external_cover: external_cover.as_deref(),
                 },
                 options,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
@@ -880,6 +1065,12 @@ impl Core {
         settings.destination = folder;
         settings::save(&self.folders.data, &settings)?;
         Ok(settings)
+    }
+
+    fn searching(&self) -> MutexGuard<'_, HashMap<BookId, usize>> {
+        self.searching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn question(&self) -> MutexGuard<'_, Question> {

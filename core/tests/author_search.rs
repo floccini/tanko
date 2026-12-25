@@ -50,6 +50,10 @@ impl Web for Service {
         self.asked.lock().unwrap().push(body.to_string());
         self.answer.clone()
     }
+
+    fn get(&self, _url: &str) -> Result<Vec<u8>, String> {
+        Err("sem capas".into())
+    }
 }
 
 fn work(title: &str, popularity: u32, staff: &[(&str, &str)]) -> Value {
@@ -180,7 +184,7 @@ fn the_first_failure_ends_the_search() {
 }
 
 #[test]
-fn nothing_is_asked_when_the_file_says_the_author_or_has_no_name() {
+fn a_book_without_a_name_is_not_searched_and_a_known_author_stays() {
     let sandbox = Sandbox::new();
     let tagged = source(&sandbox, "[Fulana] Obra Longa.cbz");
     let number = source(&sandbox, "001.cbz");
@@ -188,7 +192,8 @@ fn nothing_is_asked_when_the_file_says_the_author_or_has_no_name() {
     let core = sandbox.core().with_web(service.clone());
 
     assert_eq!(authors(&core, &[&number, &tagged]), ["", "Fulana"]);
-    assert_eq!(service.asked(), Vec::<String>::new());
+    // O autor já é sabido; a busca é pela Capa.
+    assert_eq!(service.asked(), ["Obra Longa"]);
 }
 
 #[test]
@@ -222,7 +227,6 @@ fn what_the_user_typed_is_not_replaced() {
     let service = Service::answering(&[obra()]);
     let core = sandbox.core().with_web(service.clone());
 
-    add(&core, &[&chapter]);
-
-    assert_eq!(service.asked(), Vec::<String>::new());
+    // O Livro já espera na Fila com o autor em branco, como o usuário deixou.
+    assert_eq!(authors(&core, &[&chapter]), [""]);
 }

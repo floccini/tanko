@@ -44,8 +44,12 @@ export type Details = { title: string; series: string; volume: number | null; au
 export type Info = Details & {
   /** O nome com que o Livro aparece no Kindle. */
   name: string;
-  /** A chave da imagem escolhida para a Capa; `null` é a primeira. */
+  /** A chave da imagem da Fonte escolhida para a Capa. */
   cover: string | null;
+  /** Identifica o arquivo do usuário escolhido para a Capa. */
+  ownCover: string | null;
+  /** A capa achada na internet; sem nenhuma, a Capa é a primeira imagem. */
+  webCover: string | null;
   /** As Fontes reunidas, em ordem; vazio quando o Livro não é uma Junção. */
   parts: Part[];
 };
@@ -54,18 +58,24 @@ export type Part = { id: number; name: string; source: string };
 
 export type ImageRef = { key: string; name: string };
 
+/** De onde vem a Capa. `automatic` é a da internet ou, sem ela, a primeira imagem. */
+export type CoverChoice =
+  | { from: "automatic" }
+  | { from: "page"; image: string }
+  | { from: "file"; path: string };
+
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
   | { type: "restore" | "clearDone" }
   | { type: "add"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
-  | { type: "setCover"; id: number; image: string | null }
+  | { type: "setCover"; id: number; cover: CoverChoice }
   | { type: "join"; ids: number[] }
   | { type: "reorder"; id: number; parts: number[] }
   | { type: "unjoin"; id: number }
   | { type: "listImages"; id: number }
-  | { type: "thumbnail"; id: number; image: string | null }
+  | { type: "thumbnail"; id: number; cover: CoverChoice | null }
   | { type: "remove"; id: number }
   | { type: "locate"; id: number; sources: string[] }
   | { type: "convertAnyway"; id: number; format: Format }
@@ -104,8 +114,8 @@ export type BookEvent =
 /** As respostas sobre as imagens de uma Fonte, que não mudam a Fila. */
 type PreviewEvent =
   | { type: "images"; id: number; images: ImageRef[] }
-  | { type: "thumbnail"; id: number; image: string | null; jpeg: string }
-  | { type: "previewFailed"; id: number; image: string | null; error: CoreError };
+  | { type: "thumbnail"; id: number; cover: CoverChoice | null; jpeg: string }
+  | { type: "previewFailed"; id: number; cover: CoverChoice | null; error: CoreError };
 
 export type CoreEvent =
   | BookEvent
@@ -135,8 +145,8 @@ function ask(command: CoreCommand) {
 }
 
 /** A miniatura como URL; `null` se a imagem não pôde ser lida. */
-export async function thumbnail(id: number, image: string | null) {
-  const answer = await ask({ type: "thumbnail", id, image });
+export async function thumbnail(id: number, cover: CoverChoice | null) {
+  const answer = await ask({ type: "thumbnail", id, cover });
   return answer.type === "thumbnail" ? `data:image/jpeg;base64,${answer.jpeg}` : null;
 }
 

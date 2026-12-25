@@ -8,9 +8,11 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
 > limpar um Concluído não apaga o arquivo.
 > Título, série, volume, autor e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte, como
-> em `[Autor] Título`) e podem ser corrigidos na Fila. Quando o arquivo não diz o autor,
-> o app o procura no [AniList](https://anilist.co) enviando só o nome da série (dá para desligar em
-> "Avançado"). Sem autor, o Livro sai assinado "Tankō".
+> em `[Autor] Título`) e podem ser corrigidos na Fila. A Capa é a do volume (a do primeiro, em um
+> capítulo avulso), e dá para trocá-la por uma imagem da Fonte ou por um arquivo seu. Para achar a
+> Capa e o autor que o arquivo não diz, o app envia só o nome da série ao [AniList](https://anilist.co)
+> e ao [MangaDex](https://mangadex.org), de onde vêm as capas (dá para desligar em "Avançado"). Sem
+> certeza da obra, a Capa é a primeira imagem e o Livro sem autor sai assinado "Tankō".
 > Dois ou mais Livros da Fila podem ser juntados em um só, com cada Fonte como Capítulo; a ordem pode
 > ser mudada, e a Junção desfeita antes de converter.
 > O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).

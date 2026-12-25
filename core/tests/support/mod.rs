@@ -8,9 +8,21 @@ use std::{
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tanko_core::{Choice, Command, Core, Event, Folders, Format};
+use tanko_core::{Choice, Command, Core, Details, Event, Folders, Format, Info};
 use tempfile::TempDir;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+/// Os dados de um Livro que só tem título.
+pub fn info(title: &str) -> Info {
+    Info {
+        details: Details {
+            title: title.into(),
+            ..Details::default()
+        },
+        name: title.into(),
+        cover: None,
+    }
+}
 
 pub fn run(core: &Core, command: Command) -> Vec<Event> {
     let mut events = Vec::new();

@@ -87,6 +87,22 @@ export const texts = {
       : `Livro pronto, com Páginas faltando: ${count} imagens ficaram de fora`,
   images: "Imagens com defeito",
   convertAnyway: "Converter mesmo assim",
+  volume: (volume: number) => `Volume ${volume}`,
+  edit: {
+    open: (name: string) => `Editar dados e Capa de “${name}”`,
+    title: "Dados e Capa",
+    close: "Fechar sem salvar",
+    name: "Título",
+    series: "Série",
+    volume: "Volume",
+    help: "No Kindle, o nome do Livro junta série, volume e título.",
+    cover: "Capa",
+    image: (position: number, name: string) => `Imagem ${position}: ${name}`,
+    loading: "Lendo as imagens…",
+    noImages: "Não consegui ler as imagens desta Fonte.",
+    cancel: "Cancelar",
+    save: "Salvar",
+  },
   summary: (done: number, failed: number, skipped: number) =>
     [
       done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),

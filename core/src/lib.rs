@@ -13,6 +13,7 @@ mod destination;
 mod epub;
 mod error;
 mod format;
+mod metadata;
 mod natural;
 mod page;
 mod profile;
@@ -28,6 +29,7 @@ use std::{
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 
 pub use adjust::Adjustments;
@@ -35,10 +37,11 @@ pub use destination::Choice;
 use destination::Destination;
 pub use error::Error;
 pub use format::Format;
+pub use metadata::Details;
 pub use profile::Profile;
 pub use reading::{DoublePages, ReadingDirection};
 pub use settings::Settings;
-use source::Source;
+use source::{Pages, Source};
 
 /// Onde o núcleo grava.
 #[derive(Debug, Clone)]
@@ -72,6 +75,21 @@ pub enum Command {
     /// Aponta onde está agora a Fonte de um Livro que mudou de lugar. Vários
     /// caminhos são as imagens soltas de uma mesma Fonte.
     Locate { id: BookId, sources: Vec<PathBuf> },
+    /// Corrige título, série e volume de um Livro que espera na Fila. Um título
+    /// vazio volta a ser o nome da Fonte. Responde com [`Event::Edited`].
+    Edit { id: BookId, details: Details },
+    /// Escolhe a imagem da Capa, pela chave dada em [`Event::Images`]; `None`
+    /// volta à primeira. Responde com [`Event::Edited`].
+    SetCover { id: BookId, image: Option<String> },
+    /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
+    ListImages { id: BookId },
+    /// Pede a miniatura de uma imagem como ela ficaria de Capa; sem `image`, a
+    /// da Capa atual. A resposta é [`Event::Thumbnail`].
+    Thumbnail {
+        id: BookId,
+        #[serde(default)]
+        image: Option<String>,
+    },
     /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
@@ -116,7 +134,8 @@ pub enum Event {
         id: BookId,
         /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
         source: PathBuf,
-        title: String,
+        #[serde(flatten)]
+        info: Info,
     },
     Removed {
         id: BookId,
@@ -125,7 +144,33 @@ pub enum Event {
     Located {
         id: BookId,
         source: PathBuf,
-        title: String,
+        #[serde(flatten)]
+        info: Info,
+    },
+    /// Os dados ou a Capa de um Livro mudaram.
+    Edited {
+        id: BookId,
+        #[serde(flatten)]
+        info: Info,
+    },
+    /// As imagens da Fonte de um Livro, em ordem de leitura.
+    Images {
+        id: BookId,
+        images: Vec<ImageRef>,
+    },
+    Thumbnail {
+        id: BookId,
+        /// A chave pedida.
+        image: Option<String>,
+        /// Um JPEG pequeno, em base64.
+        jpeg: String,
+    },
+    /// A Fonte ou a imagem pedida não pôde ser lida. O Livro continua como
+    /// estava.
+    PreviewFailed {
+        id: BookId,
+        image: Option<String>,
+        error: Error,
     },
     /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
     Waiting {
@@ -186,6 +231,25 @@ pub enum Event {
     SettingsNotSaved {
         error: Error,
     },
+}
+
+/// O que se sabe de um Livro antes de convertê-lo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Info {
+    #[serde(flatten)]
+    pub details: Details,
+    /// O nome com que o Livro aparece no Kindle, feito dos dados acima.
+    pub name: String,
+    /// A chave da imagem escolhida para a Capa; `None` é a primeira.
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImageRef {
+    /// O que [`Command::SetCover`] recebe.
+    pub key: String,
+    /// O caminho dentro da Fonte, para mostrar.
+    pub name: String,
 }
 
 /// Se a página do Send to Kindle aceita o EPUB gerado.
@@ -268,11 +332,13 @@ impl Core {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
                 for source in Source::group(sources) {
-                    let (entry, saved) = self.change(|queue| queue.add(&source));
+                    // Fora da trava: ler a Fonte pode demorar.
+                    let details = Details::read(&source);
+                    let (entry, saved) = self.change(|queue| queue.add(&source, details));
                     on_event(Event::Added {
                         id: entry.id,
                         source: entry.source.path().to_path_buf(),
-                        title: entry.title,
+                        info: entry.info(),
                     });
                     report(saved, &mut on_event);
                 }
@@ -295,18 +361,28 @@ impl Core {
                 let Some(source) = Source::group(sources).into_iter().next() else {
                     return;
                 };
-                let (located, saved) = self.change(|queue| queue.locate(id, &source));
+                let details = Details::read(&source);
+                let (located, saved) = self.change(|queue| queue.locate(id, &source, details));
                 match located {
                     Some(queue::Located::Moved(entry)) => on_event(Event::Located {
                         id,
                         source: entry.source.path().to_path_buf(),
-                        title: entry.title,
+                        info: entry.info(),
                     }),
                     Some(queue::Located::Duplicate) => on_event(Event::Removed { id }),
                     None => {}
                 }
                 report(saved, &mut on_event);
             }
+            Command::Edit { id, details } => self.correct(id, &mut on_event, |entry| {
+                entry.details = details.cleaned(&entry.source);
+                entry.edited = true;
+            }),
+            Command::SetCover { id, image } => {
+                self.correct(id, &mut on_event, |entry| entry.cover = image);
+            }
+            Command::ListImages { id } => self.list_images(id, &mut on_event),
+            Command::Thumbnail { id, image } => self.thumbnail(id, image, &mut on_event),
             Command::ConvertQueue { format } => {
                 let ours = self.queue().run_pending(format);
                 if ours {
@@ -359,6 +435,77 @@ impl Core {
         }
     }
 
+    fn correct(
+        &self,
+        id: BookId,
+        on_event: &mut dyn FnMut(Event),
+        change: impl FnOnce(&mut queue::Entry),
+    ) {
+        let (entry, saved) = self.change(|queue| queue.correct(id, change));
+        if let Some(entry) = entry {
+            on_event(Event::Edited {
+                id,
+                info: entry.info(),
+            });
+        }
+        report(saved, on_event);
+    }
+
+    fn list_images(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
+        let Some(source) = self.queue().get(id).map(|e| e.source.clone()) else {
+            return;
+        };
+        on_event(match preview(|| Pages::open(&source)) {
+            Ok(pages) => Event::Images {
+                id,
+                images: (0..pages.len())
+                    .map(|i| {
+                        let (key, name) = pages.key(i);
+                        ImageRef {
+                            key,
+                            name: name.to_string(),
+                        }
+                    })
+                    .collect(),
+            },
+            Err(error) => Event::PreviewFailed {
+                id,
+                image: None,
+                error,
+            },
+        });
+    }
+
+    fn thumbnail(&self, id: BookId, image: Option<String>, on_event: &mut dyn FnMut(Event)) {
+        let Some((source, cover)) = self
+            .queue()
+            .get(id)
+            .map(|e| (e.source.clone(), e.cover.clone()))
+        else {
+            return;
+        };
+        let direction = settings::load(&self.folders.data).reading_direction;
+        let jpeg = preview(|| {
+            let mut pages = Pages::open(&source)?;
+            let wanted = image.as_ref().or(cover.as_ref());
+            let found = wanted.and_then(|key| (0..pages.len()).find(|&i| pages.key(i).0 == *key));
+            // Uma Capa que saiu da Fonte dá lugar à primeira, como na conversão.
+            if image.is_some() && found.is_none() {
+                return Err(Error::SourceNotFound);
+            }
+            let (name, data) = pages.read(found.unwrap_or(0))?;
+            page::thumbnail(&name, &data, direction)
+        });
+        on_event(match jpeg {
+            Ok(jpeg) => Event::Thumbnail {
+                id,
+                image,
+                jpeg: BASE64.encode(jpeg),
+            },
+            Err(error) => Event::PreviewFailed { id, image, error },
+        });
+    }
+
     fn restore(&self, on_event: &mut dyn FnMut(Event)) {
         let entries = {
             let queue = self.queue();
@@ -376,7 +523,7 @@ impl Core {
             on_event(Event::SavedDataDamaged);
         }
         for entry in entries {
-            let id = entry.id;
+            let (id, info) = (entry.id, entry.info());
             // A Fonte pode ter sumido, ou voltado, desde a última sessão.
             let error = match entry.error {
                 _ if entry.book.is_none() && !entry.source.exists() => Some(Error::SourceNotFound),
@@ -386,7 +533,7 @@ impl Core {
             on_event(Event::Added {
                 id,
                 source: entry.source.path().to_path_buf(),
-                title: entry.title,
+                info,
             });
             if let Some(book) = entry.book {
                 on_event(Event::Completed {
@@ -502,7 +649,11 @@ impl Core {
                 &self.folders,
                 &converter::KindlingMobi,
                 destination,
-                &next.source,
+                &book::Book {
+                    source: &next.source,
+                    details: &next.details,
+                    cover: next.cover.as_deref(),
+                },
                 options,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
@@ -602,6 +753,11 @@ impl Core {
         }
         self.update_settings(|settings| settings.profile = id).1
     }
+}
+
+/// Um pânico ao ler uma Fonte estranha é falha só desta prévia.
+fn preview<T>(read: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Error::UnsupportedSource))
 }
 
 fn report(saved: Result<(), Error>, on_event: &mut dyn FnMut(Event)) {

@@ -350,7 +350,7 @@ fn each_archive_or_folder_in_a_gesture_is_its_own_source() {
     let books: Vec<(String, PathBuf)> = events
         .into_iter()
         .filter_map(|e| match e {
-            Event::Added { title, source, .. } => Some((title, source)),
+            Event::Added { info, source, .. } => Some((info.name, source)),
             _ => None,
         })
         .collect();

@@ -5,7 +5,7 @@ mod support;
 
 use std::{fs, path::PathBuf};
 
-use support::{Sandbox, add, convert_answering, convert_queue, jpeg, run};
+use support::{Sandbox, add, convert_answering, convert_queue, info, jpeg, run};
 use tanko_core::{Choice, Command, Core, Error, Event, Format, SendToKindle};
 
 fn book(sandbox: &Sandbox, name: &str) -> PathBuf {
@@ -22,7 +22,7 @@ fn added(id: u64, source: &std::path::Path, title: &str) -> Event {
     Event::Added {
         id,
         source: source.to_path_buf(),
-        title: title.into(),
+        info: info(title),
     }
 }
 
@@ -164,7 +164,7 @@ fn a_missing_source_is_reported_and_can_be_located() {
         [Event::Located {
             id: 1,
             source: new.clone(),
-            title: "movido".into()
+            info: info("movido")
         }]
     );
     assert_eq!(reopen(&sandbox).1, [added(1, &new, "movido")]);

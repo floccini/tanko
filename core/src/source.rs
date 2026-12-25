@@ -126,6 +126,11 @@ fn is_junk(name: &str) -> bool {
             .any(|end| name.ends_with(end))
 }
 
+fn is_comic_info(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    file.eq_ignore_ascii_case("ComicInfo.xml")
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -142,12 +147,19 @@ struct Image {
     origin: Origin,
 }
 
+/// Teto para o `ComicInfo.xml`, que tem poucos KB.
+const MAX_INFO_BYTES: u64 = 1024 * 1024;
+
 /// As imagens de uma Fonte, em ordem de leitura.
 pub struct Pages {
     zip: Option<ZipArchive<BufReader<File>>>,
     images: Vec<Image>,
     /// Quantas pastas do começo do caminho são comuns a todas as imagens.
     wrapper: usize,
+    /// Os `ComicInfo.xml` da Fonte.
+    infos: Vec<Image>,
+    /// Imagens soltas, que não têm um caminho dentro da Fonte.
+    loose: bool,
 }
 
 impl Pages {
@@ -159,9 +171,9 @@ impl Pages {
                     return Err(Error::SourceNotFound);
                 }
                 if path.is_dir() {
-                    let mut images = Vec::new();
-                    walk(path, "", &mut images)?;
-                    return Self::new(None, images);
+                    let (mut images, mut infos) = (Vec::new(), Vec::new());
+                    walk(path, "", &mut images, &mut infos)?;
+                    return Self::new(None, images, infos);
                 }
                 let extension = path.extension().and_then(|e| e.to_str());
                 match extension.map(str::to_ascii_lowercase).as_deref() {
@@ -175,6 +187,7 @@ impl Pages {
     fn new(
         zip: Option<ZipArchive<BufReader<File>>>,
         mut images: Vec<Image>,
+        infos: Vec<Image>,
     ) -> Result<Self, Error> {
         if images.is_empty() {
             return Err(Error::NoImages);
@@ -199,6 +212,8 @@ impl Pages {
             zip,
             wrapper: common.len(),
             images,
+            infos,
+            loose: false,
         })
     }
 
@@ -218,7 +233,9 @@ impl Pages {
                 _ => return Err(Error::UnsupportedSource),
             }
         }
-        Self::new(None, images)
+        let mut pages = Self::new(None, images, Vec::new())?;
+        pages.loose = true;
+        Ok(pages)
     }
 
     fn archive(path: &Path) -> Result<Self, Error> {
@@ -227,7 +244,7 @@ impl Pages {
             return Err(Error::NoImages);
         }
         let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
-        let mut images = Vec::new();
+        let (mut images, mut infos) = (Vec::new(), Vec::new());
         for index in 0..zip.len() {
             let entry = zip.by_index_raw(index).map_err(Error::unreadable)?;
             if entry.is_dir() {
@@ -242,6 +259,13 @@ impl Pages {
                 continue;
             }
             let name = parts.join("/");
+            if is_comic_info(&name) && !entry.encrypted() {
+                infos.push(Image {
+                    name,
+                    origin: Origin::Entry(index),
+                });
+                continue;
+            }
             match kind(&name) {
                 Kind::Image if entry.encrypted() => return Err(Error::PasswordProtected),
                 Kind::Image => images.push(Image {
@@ -252,7 +276,7 @@ impl Pages {
                 Kind::Other => {}
             }
         }
-        Self::new(Some(zip), images)
+        Self::new(Some(zip), images, infos)
     }
 
     pub fn len(&self) -> usize {
@@ -264,6 +288,48 @@ impl Pages {
         let parts: Vec<&str> = self.images[page].name.split('/').collect();
         let folders = &parts[self.wrapper..parts.len() - 1];
         (!folders.is_empty()).then(|| folders.join(" / "))
+    }
+
+    /// O que identifica a imagem na posição `page` dentro da Fonte e o nome
+    /// dela. Imagens soltas podem repetir o nome, então valem pelo caminho.
+    pub fn key(&self, page: usize) -> (String, &str) {
+        let image = &self.images[page];
+        let key = match (&self.zip, &image.origin) {
+            (None, Origin::File(path)) if self.loose => path.to_string_lossy().into_owned(),
+            _ => image.name.clone(),
+        };
+        (key, &image.name)
+    }
+
+    /// O `ComicInfo.xml` do Livro: o que está na raiz ou em uma pasta que
+    /// embrulha todas as imagens. O de um Capítulo não vale para o Livro.
+    pub fn comic_info(&mut self) -> Option<Vec<u8>> {
+        let folder = |name: &str| name.rfind('/').map_or(0, |slash| slash + 1);
+        let info = self
+            .infos
+            .iter()
+            .filter(|info| {
+                let prefix = &info.name[..folder(&info.name)];
+                self.images.iter().all(|i| i.name.starts_with(prefix))
+            })
+            .min_by_key(|info| folder(&info.name))?;
+        let mut data = Vec::new();
+        match &info.origin {
+            Origin::File(path) => File::open(path)
+                .ok()?
+                .take(MAX_INFO_BYTES)
+                .read_to_end(&mut data)
+                .ok()?,
+            Origin::Entry(index) => self
+                .zip
+                .as_mut()?
+                .by_index(*index)
+                .ok()?
+                .take(MAX_INFO_BYTES)
+                .read_to_end(&mut data)
+                .ok()?,
+        };
+        Some(data)
     }
 
     /// Nome e bytes da imagem na posição `page` da ordem de leitura.
@@ -300,7 +366,12 @@ fn read_limited(input: impl Read) -> io::Result<Vec<u8>> {
 
 /// Junta as imagens de uma pasta e das subpastas. Atalhos para pastas não são
 /// seguidos, para não dar voltas.
-fn walk(dir: &Path, prefix: &str, images: &mut Vec<Image>) -> Result<(), Error> {
+fn walk(
+    dir: &Path,
+    prefix: &str,
+    images: &mut Vec<Image>,
+    infos: &mut Vec<Image>,
+) -> Result<(), Error> {
     for entry in fs::read_dir(dir).map_err(Error::unreadable)? {
         let entry = entry.map_err(Error::unreadable)?;
         let file = entry.file_name().to_string_lossy().into_owned();
@@ -310,7 +381,12 @@ fn walk(dir: &Path, prefix: &str, images: &mut Vec<Image>) -> Result<(), Error> 
         let path = entry.path();
         let name = format!("{prefix}{file}");
         if entry.file_type().map_err(Error::unreadable)?.is_dir() {
-            walk(&path, &format!("{name}/"), images)?;
+            walk(&path, &format!("{name}/"), images, infos)?;
+        } else if path.is_file() && is_comic_info(&file) {
+            infos.push(Image {
+                name,
+                origin: Origin::File(path),
+            });
         } else if path.is_file() {
             match kind(&file) {
                 Kind::Image => images.push(Image {

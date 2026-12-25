@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Choice, DoublePages, Error, Folders, Format, ReadingDirection,
+    Choice, Details, DoublePages, Error, Folders, Format, ReadingDirection,
     adjust::{Adjustments, Histogram},
     converter::Converter,
     destination::{self, Destination},
@@ -75,12 +75,20 @@ pub struct Options {
     pub skip_corrupt: bool,
 }
 
+/// Um Livro da Fila, como será gravado.
+pub struct Book<'a> {
+    pub source: &'a Source,
+    pub details: &'a Details,
+    /// A chave da imagem escolhida para a Capa; `None` é a primeira.
+    pub cover: Option<&'a str>,
+}
+
 /// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     destination: &Destination,
-    source: &Source,
+    book: &Book,
     options: &Options,
     on_progress: &mut dyn FnMut(usize, usize),
     ask: &mut dyn FnMut(&Path) -> Choice,
@@ -93,8 +101,8 @@ pub fn make(
         double_pages,
         skip_corrupt,
     } = options;
-    let mut pages = Pages::open(source)?;
-    let title = source.title();
+    let mut pages = Pages::open(book.source)?;
+    let title = book.details.name();
 
     // Pergunta antes de converter, para "pular" não custar a conversão.
     destination.prepare()?;
@@ -137,23 +145,42 @@ pub fn make(
     let levels = tones.levels();
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    book.details.series.hash(&mut hash);
     direction.code().hash(&mut hash);
+    let render = |name: &str, data: Vec<u8>, shows: page::Shows| {
+        page::render(
+            name,
+            data,
+            profile,
+            &adjustments,
+            levels.as_ref(),
+            direction,
+            shows,
+        )
+    };
+    // A da primeira imagem que abrir vale se a escolhida não existir ou não
+    // abrir.
+    let (mut first_cover, mut chosen_cover) = (None, None);
     // Segue até o fim para o usuário saber de todas as imagens de uma vez.
     let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
+        let chosen = book.cover == Some(pages.key(page).0.as_str());
+        let mut cover = None;
         match pages.read(page).and_then(|(name, data)| {
-            page::render(
-                &name,
-                data,
-                profile,
-                &adjustments,
-                levels.as_ref(),
-                direction,
-                double_pages,
-            )
+            if chosen || first_cover.is_none() {
+                cover = render(&name, data.clone(), page::Shows::Cover)
+                    .ok()
+                    .and_then(|views| views.into_iter().next());
+            }
+            render(&name, data, page::Shows::Pages(double_pages))
         }) {
             Ok(views) => {
+                if chosen {
+                    chosen_cover = cover;
+                } else if first_cover.is_none() {
+                    first_cover = cover;
+                }
                 // Só aqui, para o Capítulo apontar para uma Página que existe.
                 if let Some(chapter) = pages.chapter(page)
                     && chapters.insert(chapter.clone())
@@ -181,6 +208,13 @@ pub fn make(
     }
     if !skip_corrupt && !missing.is_empty() {
         return Err(Error::CorruptImages { names: missing });
+    }
+    if let Some(cover) = chosen_cover.or(first_cover) {
+        cover.jpeg.hash(&mut hash);
+        epub.cover(cover.jpeg);
+    }
+    if !book.details.series.is_empty() {
+        epub.series(&book.details.series, book.details.volume);
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 

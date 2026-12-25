@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type CoreError =
-  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "rarArchive" | "noImages" | "diskFull" }
+  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "splitArchive" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }

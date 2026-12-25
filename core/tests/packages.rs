@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use support::{Sandbox, add, jpeg, read_mobi, run, without_density};
 use tanko_core::{Command, Error, Event};
@@ -68,23 +68,86 @@ fn a_7z_shows_its_images_and_cover_before_converting() {
     assert!(matches!(&cover[..], [Event::Thumbnail { .. }]), "{cover:?}");
 }
 
-#[test]
-fn a_rar_is_named_as_such() {
-    for name in ["a.cbz", "b.cbr", "c.rar"] {
-        let sandbox = Sandbox::new();
-        let source = sandbox.file(name, b"Rar!\x1a\x07\x01\x00resto");
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
 
-        assert_eq!(failure(&sandbox.convert(&source)), Error::RarArchive);
+// Os RAR de `fixtures/rar` foram feitos com o `rar` 5.50: `-ma4` e `-ma5`.
+
+#[test]
+fn a_rar4_or_rar5_becomes_a_book_whatever_its_name_says() {
+    for archive in ["solido4", "solido5", "solto4", "solto5"] {
+        for name in ["a.rar", "b.cbr", "Mangá três.cbz"] {
+            let sandbox = Sandbox::original();
+            let bytes = std::fs::read(fixture(&format!("rar/{archive}.rar"))).unwrap();
+            let source = sandbox.file(name, &bytes);
+
+            let pages = mobi_pages(&sandbox.convert(&source));
+
+            assert_eq!(pages, [page(10), page(90), page(200)], "{archive} {name}");
+        }
     }
+}
+
+#[test]
+fn a_rar_keeps_its_folders_as_chapters() {
+    let sandbox = Sandbox::original();
+    let source = fixture("rar/capitulos.rar");
+    let core = sandbox.core();
+    add(&core, &[&source]);
+
+    let images = run(&core, Command::ListImages { id: 1 });
+    let cover = run(&core, Command::Thumbnail { id: 1, cover: None });
+
+    let [Event::Images { images, .. }] = &images[..] else {
+        panic!("esperava as imagens, veio {images:?}");
+    };
+    let names: Vec<&str> = images.iter().map(|image| image.name.as_str()).collect();
+    assert_eq!(names, ["Capítulo/1.jpg", "Extra/1.jpg"]);
+    assert!(matches!(&cover[..], [Event::Thumbnail { .. }]), "{cover:?}");
+}
+
+#[test]
+fn a_rar_with_a_password_or_split_in_parts_says_so() {
+    for version in [4, 5] {
+        let sandbox = Sandbox::new();
+        let why = |name: String| failure(&sandbox.convert(&fixture(&name)));
+
+        for name in ["senha", "senha-cabecalho"] {
+            let error = why(format!("rar/{name}{version}.rar"));
+            assert_eq!(error, Error::PasswordProtected, "{name}{version}");
+        }
+        for part in [1, 2] {
+            let error = why(format!("rar/dividido{version}.part{part}.rar"));
+            assert_eq!(error, Error::SplitArchive, "{version} parte {part}");
+        }
+    }
+}
+
+#[test]
+fn a_damaged_image_in_a_rar_does_not_take_the_others_with_it() {
+    let sandbox = Sandbox::original();
+    let mut bytes = std::fs::read(fixture("rar/solto5.rar")).unwrap();
+    // O meio do pacote cai nos dados da segunda imagem.
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xFF;
+    let source = sandbox.file("ruim.cbr", &bytes);
+
+    let error = failure(&sandbox.convert(&source));
+
+    let Error::CorruptImages { names } = &error else {
+        panic!("esperava imagens corrompidas, veio {error:?}");
+    };
+    assert_eq!(names.len(), 1, "{names:?}");
 }
 
 #[test]
 fn a_7z_with_a_password_says_so() {
     for name in ["senha.7z", "senha-cabecalho.7z"] {
         let sandbox = Sandbox::new();
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name);
+        let source = fixture(name);
 
         let error = failure(&sandbox.convert(&source));
 

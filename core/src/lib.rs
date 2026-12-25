@@ -21,6 +21,7 @@ mod page;
 mod parallel;
 mod profile;
 mod queue;
+mod rar;
 mod reading;
 mod settings;
 mod sevenz;

@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
-use crate::{BookId, Details, Error, natural, sevenz::SevenZ};
+use crate::{BookId, Details, Error, natural, rar::Rar, sevenz::SevenZ};
 
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
@@ -19,7 +19,7 @@ const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
-    /// Um CBZ, um ZIP, um 7z, uma pasta ou uma imagem.
+    /// Um CBZ, um ZIP, um 7z, um RAR, uma pasta ou uma imagem.
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
@@ -77,7 +77,7 @@ impl Source {
         if sources.is_empty() { junk } else { sources }
     }
 
-    /// Uma pasta com CBZ, ZIP ou 7z em qualquer nível guarda vários Livros: devolve
+    /// Uma pasta com CBZ, ZIP, 7z ou RAR em qualquer nível guarda vários Livros: devolve
     /// uma Fonte para cada arquivo, uma para cada subpasta só de imagens e uma
     /// para as imagens soltas ao lado dos arquivos, em ordem natural. Qualquer
     /// outra Fonte volta como é.
@@ -159,8 +159,7 @@ fn kind(name: &str) -> Kind {
     }
 }
 
-/// Se o nome é de um pacote de imagens. RAR e CBR entram para serem recusados
-/// com a explicação certa.
+/// Se o nome é de um pacote de imagens.
 fn is_archive(path: &Path) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
     matches!(
@@ -200,7 +199,7 @@ enum Folder {
     Empty,
     /// Só imagens: a pasta é um Livro.
     Book,
-    /// Há pacotes (CBZ, ZIP, 7z): são várias Fontes.
+    /// Há pacotes (CBZ, ZIP, 7z, RAR): são várias Fontes.
     Shelf(Vec<Source>),
 }
 
@@ -380,6 +379,7 @@ pub fn part_key(id: BookId, key: &str) -> String {
 enum Package {
     Zip(ZipArchive<BufReader<File>>),
     SevenZ(Box<SevenZ>),
+    Rar(Box<Rar>),
 }
 
 /// O que separa as entradas de um pacote em imagens e `ComicInfo.xml`.
@@ -515,20 +515,29 @@ impl Listing {
             .read_to_end(&mut start)
             .map_err(Error::unreadable)?;
         file.rewind().map_err(Error::unreadable)?;
-        if start.starts_with(b"Rar!") {
-            return Err(Error::RarArchive);
-        }
         let mut entries = Entries::default();
-        let package = if start == b"7z\xBC\xAF\x27\x1C" {
+        // Os números das entradas que o pacote terá de abrir.
+        let wanted = |entries: &Entries| -> Vec<usize> {
+            let both = entries.images.iter().chain(&entries.infos);
+            let index = |image: &Image| match image.origin {
+                Origin::Entry(index) => Some(index),
+                Origin::File(_) => None,
+            };
+            both.filter_map(index).collect()
+        };
+        let package = if start.starts_with(b"Rar!") {
+            let (mut package, files) = Rar::open(path)?;
+            for entry in files {
+                entries.add(entry.index, &entry.name, entry.encrypted)?;
+            }
+            package.want(wanted(&entries).into_iter());
+            Package::Rar(Box::new(package))
+        } else if start == b"7z\xBC\xAF\x27\x1C" {
             let mut package = SevenZ::open(file)?;
             for (index, name, encrypted) in package.files() {
                 entries.add(index, name, encrypted)?;
             }
-            let both = entries.images.iter().chain(&entries.infos);
-            package.want(both.filter_map(|image| match image.origin {
-                Origin::Entry(index) => Some(index),
-                Origin::File(_) => None,
-            }));
+            package.want(wanted(&entries).into_iter());
             Package::SevenZ(Box::new(package))
         } else {
             let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
@@ -598,6 +607,10 @@ impl Listing {
                         .read_to_end(&mut data)
                         .ok()?
                 }
+                Package::Rar(package) => File::open(package.extract(*index, MAX_INFO_BYTES).ok()??)
+                    .ok()?
+                    .read_to_end(&mut data)
+                    .ok()?,
             },
         };
         Some(data)
@@ -622,6 +635,12 @@ impl Listing {
                     read_limited(entry).map_err(|_| corrupt())?
                 }
                 Package::SevenZ(package) => {
+                    let path = package.extract(*index, MAX_IMAGE_BYTES)?;
+                    File::open(path.ok_or_else(corrupt)?)
+                        .and_then(read_limited)
+                        .map_err(|_| corrupt())?
+                }
+                Package::Rar(package) => {
                     let path = package.extract(*index, MAX_IMAGE_BYTES)?;
                     File::open(path.ok_or_else(corrupt)?)
                         .and_then(read_limited)

@@ -89,11 +89,14 @@ impl Details {
     /// falha: uma Fonte com problema só é recusada na conversão.
     pub(crate) fn read(source: &Source) -> Self {
         let named = from_name(&source.title());
-        let info = Pages::open(source)
+        let mut info = Pages::open(source)
             .ok()
             .and_then(|mut pages| pages.comic_info())
             .and_then(|data| from_comic_info(&data))
             .unwrap_or_default();
+        if is_group(&info.author) {
+            info.author.clear();
+        }
         let first = |a: &str, b: &str| if a.is_empty() { b } else { a }.to_string();
         Self {
             title: first(&info.title, &first(&info.series, &named.title)),
@@ -103,6 +106,23 @@ impl Details {
         }
         .cleaned(source)
     }
+}
+
+/// Se o autor veio de `[Autor]` no nome da Fonte, que é só um palpite: quem
+/// distribui o arquivo também assina assim.
+pub(crate) fn author_from_name(details: &Details, source: &Source) -> bool {
+    !details.author.is_empty() && from_name(&source.title()).author == details.author
+}
+
+/// Grupos de scan e sites, que não são o autor.
+fn is_group(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["scan", "manga", "fansub", "translat"]
+        .iter()
+        .any(|part| name.contains(part))
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| ["team", "raws", "comics", "toons"].contains(&word))
 }
 
 /// Palavras que só anunciam o número que vem depois.
@@ -243,6 +263,7 @@ fn from_name(stem: &str) -> Details {
         // Um número entre colchetes é o ano ou o capítulo.
         .filter(|(author, rest)| author.chars().any(char::is_alphabetic) && !rest.is_empty());
     match tagged {
+        Some((author, rest)) if is_group(author) => without_author(rest),
         Some((author, rest)) => Details {
             author: author.replace('_', " "),
             ..without_author(rest)

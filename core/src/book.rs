@@ -10,6 +10,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::Serialize;
+
 use crate::{
     Choice, Details, DoublePages, Error, Folders, Format, ReadingDirection,
     adjust::{Adjustments, Histogram},
@@ -79,6 +81,58 @@ pub fn is_landscape_book(pages: &mut Pages) -> bool {
         }
     }
     false
+}
+
+/// O que está sendo feito com um Livro em conversão.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "name", rename_all = "camelCase")]
+pub enum Stage {
+    /// Tirando as imagens de uma Fonte; em uma Junção, uma de cada vez.
+    Unpacking { source: String },
+    /// Transformando as imagens em Páginas.
+    Converting,
+    /// Gravando o arquivo do Livro.
+    Writing { format: Format },
+}
+
+/// A porcentagem de um Livro, contada em unidades de trabalho. Avisa quando a
+/// etapa ou a porcentagem mudam.
+struct Meter<'a> {
+    total: usize,
+    done: usize,
+    stage: Stage,
+    last: Option<(Stage, u8)>,
+    report: &'a mut dyn FnMut(Stage, u8),
+}
+
+impl Meter<'_> {
+    fn enter(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.at(self.done);
+    }
+
+    fn advance(&mut self, units: usize) {
+        self.at(self.done + units);
+    }
+
+    fn at(&mut self, done: usize) {
+        self.done = done;
+        // Os 100% são só de quem já está gravado.
+        let percent = (done * 100 / self.total).min(99) as u8;
+        self.send(percent);
+    }
+
+    fn finish(&mut self) {
+        self.send(100);
+    }
+
+    fn send(&mut self, percent: u8) {
+        let now = (self.stage.clone(), percent);
+        if self.last.as_ref() != Some(&now) {
+            (self.report)(now.0.clone(), percent);
+            self.last = Some(now);
+        }
+    }
 }
 
 /// Um Livro gravado.
@@ -182,7 +236,7 @@ pub fn make(
     destination: &Destination,
     book: &Book,
     options: &Options,
-    on_progress: &mut dyn FnMut(usize, usize),
+    on_progress: &mut dyn FnMut(Stage, u8),
     ask: &mut dyn FnMut(&Path) -> Choice,
 ) -> Result<Option<Made>, Error> {
     let &Options {
@@ -218,22 +272,43 @@ pub fn make(
     let mut epub = EpubWriter::new(out, screen, direction)?;
     // O contraste é medido no Livro inteiro antes da primeira Página, para
     // sair igual em todas.
-    let measuring = if adjustments.contrast && profile.screen.is_some() {
-        pages.len()
-    } else {
-        0
+    let measure = adjustments.contrast && profile.screen.is_some();
+    // O peso de cada etapa, por imagem da Fonte. No "Original" as Páginas saem
+    // quase de graça e a gravação é que demora.
+    let unpack = usize::from(measure || pages.needs_unpacking());
+    let convert = if profile.screen.is_some() { 3 } else { 1 };
+    let write = match format {
+        Format::Epub => 0,
+        _ if profile.screen.is_some() => 3,
+        _ => 6,
     };
-    // Um passo por imagem medida, um por imagem da Fonte convertida e um para
-    // gravar o Livro.
-    let total = measuring + pages.len() + 1;
+    let mut meter = Meter {
+        // Uma unidade a mais para pôr o Livro na pasta.
+        total: pages.len() * (unpack + convert + write) + 1,
+        done: 0,
+        stage: Stage::Converting,
+        last: None,
+        report: on_progress,
+    };
     let mut tones = Histogram::default();
-    for index in 0..measuring {
-        // O que não puder ser lido é recusado na hora de virar Página.
-        if let Ok((_, data)) = pages.read(index) {
-            page::measure(&data, profile, &adjustments, &mut tones);
+    let mut first = 0;
+    for (source, (name, images)) in pages.sources().into_iter().enumerate() {
+        meter.enter(Stage::Unpacking { source: name });
+        pages.unpack(source)?;
+        if measure {
+            for index in first..first + images {
+                // O que não puder ser lido é recusado na hora de virar Página.
+                if let Ok((_, data)) = pages.read(index) {
+                    page::measure(&data, profile, &adjustments, &mut tones);
+                }
+                meter.advance(1);
+            }
+        } else {
+            meter.advance(images * unpack);
         }
-        on_progress(index + 1, total);
+        first += images;
     }
+    meter.enter(Stage::Converting);
     let levels = tones.levels();
     let landscape_book = is_landscape_book(&mut pages);
     // Nele, a imagem em paisagem é girada, para encher a tela.
@@ -306,7 +381,7 @@ pub fn make(
             Err(Error::CorruptImages { names }) => missing.extend(names),
             Err(error) => return Err(error),
         }
-        on_progress(measuring + page + 1, total);
+        meter.advance(convert);
     }
     if missing.len() == pages.len() {
         return Err(Error::NoReadableImages { names: missing });
@@ -314,6 +389,7 @@ pub fn make(
     if !skip_corrupt && !missing.is_empty() {
         return Err(Error::CorruptImages { names: missing });
     }
+    meter.enter(Stage::Writing { format });
     let external_cover = book
         .external_cover
         .and_then(|path| std::fs::read(path).ok())
@@ -334,12 +410,18 @@ pub fn make(
         epub_path
     } else {
         let built = work.0.join(format!("livro.{}", format.extension()));
-        converter.convert(&epub_path, &built, format == Format::Azw3)?;
+        let (start, budget) = (meter.done, pages.len() * write);
+        converter.convert(
+            &epub_path,
+            &built,
+            format == Format::Azw3,
+            &mut |done, total| meter.at(start + budget * done / total.max(1)),
+        )?;
         built
     };
     let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
     if path.is_some() {
-        on_progress(total, total);
+        meter.finish();
     }
     Ok(path.map(|path| Made { path, missing }))
 }

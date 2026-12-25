@@ -20,7 +20,9 @@ fn mobi_pages(events: &[Event]) -> Vec<Vec<u8>> {
 }
 
 fn failure(events: &[Event]) -> Error {
-    match events.last() {
+    // Depois do Livro ainda pode vir a porcentagem da conversão.
+    let overall = |e: &&Event| matches!(e, Event::Overall { .. });
+    match events.iter().rev().find(|e| !overall(e)) {
         Some(Event::Failed { error, .. }) => error.clone(),
         other => panic!("esperava uma falha, veio {other:?}"),
     }

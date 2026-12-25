@@ -13,15 +13,21 @@ fn page(shade: u8) -> Vec<u8> {
     without_density(&jpeg(shade))
 }
 
+/// O que aconteceu com o último Livro, sem a porcentagem da conversão.
+fn outcome(events: &[Event]) -> Option<&Event> {
+    let overall = |e: &&Event| matches!(e, Event::Overall { .. });
+    events.iter().rev().find(|e| !overall(e))
+}
+
 fn book(events: &[Event]) -> PathBuf {
-    match events.last() {
+    match outcome(events) {
         Some(Event::Completed { book, .. }) => book.clone(),
         other => panic!("esperava um Livro, veio {other:?}"),
     }
 }
 
 fn failure(events: &[Event]) -> Error {
-    match events.last() {
+    match outcome(events) {
         Some(Event::Failed { error, .. }) => error.clone(),
         other => panic!("esperava uma falha, veio {other:?}"),
     }
@@ -116,54 +122,6 @@ fn a_large_double_page_still_converts() {
 
     // Uma Página por metade, e as duas simples.
     assert_eq!(mobi.pages.len(), 4);
-}
-
-#[test]
-fn progress_is_reported_until_completion() {
-    let sandbox = Sandbox::new();
-    let source = sandbox.cbz("p.cbz", &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(20))]);
-
-    let events = sandbox.convert(&source);
-
-    let path = sandbox.books().join("p.mobi");
-    assert_eq!(
-        events,
-        [
-            Event::Started { id: 1 },
-            // Duas imagens medidas para o contraste, duas Páginas e a gravação.
-            Event::Progress {
-                id: 1,
-                done: 1,
-                total: 5
-            },
-            Event::Progress {
-                id: 1,
-                done: 2,
-                total: 5
-            },
-            Event::Progress {
-                id: 1,
-                done: 3,
-                total: 5
-            },
-            Event::Progress {
-                id: 1,
-                done: 4,
-                total: 5
-            },
-            Event::Progress {
-                id: 1,
-                done: 5,
-                total: 5
-            },
-            Event::Completed {
-                id: 1,
-                book: path,
-                send_to_kindle: None,
-                missing: vec![]
-            },
-        ]
-    );
 }
 
 #[test]

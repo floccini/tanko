@@ -140,7 +140,7 @@ fn a_file_that_appears_during_the_conversion_is_asked_about() {
     let mut events = Vec::new();
     core.execute(convert_command(), |event| {
         match &event {
-            Event::Progress { done: 1, .. } => fs::write(&target, OLD).unwrap(),
+            Event::Progress { .. } => fs::write(&target, OLD).unwrap(),
             Event::Conflict { id, .. } => {
                 run(
                     &core,

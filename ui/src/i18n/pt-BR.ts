@@ -212,6 +212,7 @@ export const texts = {
     ]
       .filter(Boolean)
       .join(", ") + ".",
+  version: (version: string) => `Versão ${version}`,
   update: {
     downloading: (version: string) => `Baixando a versão ${version}…`,
     ready: (version: string) => `A versão ${version} será instalada quando você fechar o Tankō.`,

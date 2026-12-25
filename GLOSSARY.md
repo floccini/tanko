@@ -57,7 +57,7 @@ As características de um modelo de aparelho que determinam como as Páginas sã
 _Avoid_: Dispositivo, preset, modelo
 
 **Formato**:
-O tipo de arquivo em que um Livro é gravado: AZW3, MOBI, EPUB, CBZ ou PDF.
+O tipo de arquivo em que um Livro é gravado: AZW3, MOBI ou EPUB.
 _Avoid_: Saída, extensão
 
 **MOBI**:

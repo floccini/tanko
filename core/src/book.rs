@@ -56,6 +56,31 @@ impl Drop for WorkDir {
     }
 }
 
+/// Se a maioria das imagens é mais larga que alta. Num livro assim, imagem em
+/// paisagem é uma Página, e não duas lado a lado.
+pub fn is_landscape_book(pages: &mut Pages) -> bool {
+    let total = pages.len();
+    let (mut landscape, mut others) = (0, 0);
+    // Para assim que a maioria estiver decidida.
+    for index in 0..total {
+        if pages
+            .read(index)
+            .is_ok_and(|(_, data)| page::is_landscape(&data))
+        {
+            landscape += 1;
+        } else {
+            others += 1;
+        }
+        if landscape * 2 > total {
+            return true;
+        }
+        if others * 2 >= total {
+            break;
+        }
+    }
+    false
+}
+
 /// Um Livro gravado.
 pub struct Made {
     pub path: PathBuf,
@@ -146,6 +171,13 @@ pub fn make(
         on_progress(index + 1, total);
     }
     let levels = tones.levels();
+    let landscape_book = is_landscape_book(&mut pages);
+    // Nele, a imagem em paisagem é girada, para encher a tela.
+    let double_pages = if landscape_book {
+        DoublePages::Rotate
+    } else {
+        double_pages
+    };
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     book.details.series.hash(&mut hash);
@@ -172,9 +204,15 @@ pub fn make(
         let mut cover = None;
         match pages.read(page).and_then(|(name, data)| {
             if chosen || first_cover.is_none() {
-                cover = render(&name, data.clone(), page::Shows::Cover)
-                    .ok()
-                    .and_then(|views| views.into_iter().next());
+                cover = render(
+                    &name,
+                    data.clone(),
+                    page::Shows::Cover {
+                        whole: landscape_book,
+                    },
+                )
+                .ok()
+                .and_then(|views| views.into_iter().next());
             }
             render(&name, data, page::Shows::Pages(double_pages))
         }) {

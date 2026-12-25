@@ -198,10 +198,17 @@ pub fn render(
             if adjustments.crop_margins {
                 view = crop(&view, adjustments.crop_page_numbers);
             }
+            // A Capa em paisagem não ganha sobra: a biblioteca mostra o que há.
+            let page = if shows == (Shows::Cover { whole: true }) && view.width() > view.height() {
+                let (width, height) = fit((view.width(), view.height()), screen);
+                view.resize_exact(width, height, FilterType::Lanczos3)
+            } else {
+                on_screen(&view, screen, black)
+            };
             Ok(Page {
-                jpeg: encode(&on_screen(&view, screen, black)).ok_or_else(corrupt)?,
-                width: screen.0,
-                height: screen.1,
+                jpeg: encode(&page).ok_or_else(corrupt)?,
+                width: page.width(),
+                height: page.height(),
             })
         })
         .collect()

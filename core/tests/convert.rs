@@ -555,3 +555,38 @@ fn unreadable_settings_fall_back_to_the_defaults() {
         }]
     );
 }
+
+#[test]
+fn screentone_pages_keep_the_screen_size_in_mobi_and_azw3() {
+    // Retícula com grão: na resolução do aparelho, só cabe no limite de 128 KB
+    // por imagem da biblioteca com qualidade JPEG bem baixa.
+    let mut state = 1u32;
+    let tone = image::GrayImage::from_fn(1072, 1448, |x, y| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let dot = if (x / 2 + y / 2) % 2 == 0 { 90 } else { 150 };
+        image::Luma([match y {
+            // Preto e branco puros, para o contraste automático não mexer.
+            0..100 => 0,
+            100..200 => 255,
+            _ => dot + ((state >> 24) % 16) as u8,
+        }])
+    });
+    let mut data = std::io::Cursor::new(Vec::new());
+    tone.write_to(&mut data, ImageFormat::Png).unwrap();
+    let data = data.into_inner();
+
+    for (format, read) in [
+        (Format::Mobi, read_mobi as fn(&Path) -> _),
+        (Format::Azw3, read_azw3),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.select("paperwhite-2018");
+        let source = sandbox.cbz("reticula.cbz", &[("1.png", data.clone())]);
+
+        let book = read(&book(&sandbox.convert_to(&source, format)));
+
+        let page = image::load_from_memory(&book.pages[0]).unwrap();
+        assert_eq!((page.width(), page.height()), (1072, 1448), "{format:?}");
+        assert!(book.pages[0].len() <= 128 * 1024, "{format:?}");
+    }
+}

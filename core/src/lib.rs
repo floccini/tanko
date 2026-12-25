@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 pub use adjust::Adjustments;
 pub use author::{Internet, Web};
+pub use book::Stage;
 pub use destination::Choice;
 use destination::Destination;
 use device::Kindle;
@@ -262,10 +263,17 @@ pub enum Event {
     Started {
         id: BookId,
     },
+    /// A etapa do Livro e quanto dele já foi feito, de 0 a 100. A porcentagem
+    /// não volta, e só chega a 100 com o Livro gravado.
     Progress {
         id: BookId,
-        done: usize,
-        total: usize,
+        stage: Stage,
+        percent: u8,
+    },
+    /// Quanto da conversão inteira já foi feito, quando ela tem mais de um
+    /// Livro. Um Livro que falhou ou foi pulado conta como acabado.
+    Overall {
+        percent: u8,
     },
     Completed {
         id: BookId,
@@ -554,6 +562,39 @@ struct Choices {
     /// A resposta dada para todos os conflitos. A trava também é a vez de
     /// perguntar.
     for_all: Mutex<Option<Choice>>,
+}
+
+/// A porcentagem da conversão inteira: a média dos Livros dela.
+#[derive(Default)]
+struct Overall {
+    /// Os Livros que já começaram, cada um com a sua porcentagem.
+    started: HashMap<BookId, u8>,
+    last: Option<u8>,
+}
+
+impl Overall {
+    fn set(&mut self, id: BookId, percent: u8) {
+        self.started.insert(id, percent);
+    }
+
+    /// `waiting` são os Livros que ainda esperam a vez nesta conversão.
+    fn report(&mut self, waiting: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        // Quem voltou para a espera conta de novo do começo.
+        for id in waiting {
+            self.started.remove(id);
+        }
+        let books = self.started.len() + waiting.len();
+        if books < 2 {
+            return;
+        }
+        let done: usize = self.started.values().map(|&p| usize::from(p)).sum();
+        // Um Livro que entra no meio não faz a porcentagem voltar.
+        let percent = ((done / books) as u8).max(self.last.unwrap_or(0));
+        if self.last != Some(percent) {
+            self.last = Some(percent);
+            on_event(Event::Overall { percent });
+        }
+    }
 }
 
 /// O que chega de quem está convertendo.
@@ -1228,6 +1269,7 @@ impl Core {
             let budget = parallel::memory_budget();
             // A memória do próximo, para não reler a Fonte a cada volta.
             let mut measured: Option<(BookId, u64)> = None;
+            let mut overall = Overall::default();
             loop {
                 while active.len() < self.parallel {
                     let busy: Vec<BookId> = active.keys().copied().collect();
@@ -1258,6 +1300,8 @@ impl Core {
                     };
                     active.insert(id, memory);
                     on_event(Event::Started { id });
+                    overall.set(id, 0);
+                    overall.report(&self.queue().waiting_in_run(), on_event);
                     let (worker, choices) = (Worker(sender.clone(), id), &choices);
                     scope.spawn(move || {
                         self.make_one(next, choices, &mut |event| {
@@ -1277,11 +1321,22 @@ impl Core {
                 // uma Capa que acabou, um Livro que entrou na conversão.
                 match messages.recv_timeout(Duration::from_millis(50)) {
                     Ok(Message::Event(event, delivered)) => {
+                        let progress = match &*event {
+                            Event::Progress { id, percent, .. } => Some((*id, *percent)),
+                            _ => None,
+                        };
                         on_event(*event);
+                        if let Some((id, percent)) = progress {
+                            // Os 100 de um Livro só contam quando ele termina.
+                            overall.set(id, percent.min(99));
+                            overall.report(&self.queue().waiting_in_run(), on_event);
+                        }
                         let _ = delivered.send(());
                     }
                     Ok(Message::Finished(id)) => {
                         active.remove(&id);
+                        overall.set(id, 100);
+                        overall.report(&self.queue().waiting_in_run(), on_event);
                     }
                     Err(_) => {}
                 }
@@ -1359,7 +1414,9 @@ impl Core {
                 },
                 options,
                 self.limit,
-                &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
+                &mut |stage, percent| {
+                    (on_event.borrow_mut())(Event::Progress { id, stage, percent })
+                },
                 &mut |book| {
                     // Uma pergunta de cada vez, e a resposta "para todos" vale
                     // para quem estava esperando a vez de perguntar.

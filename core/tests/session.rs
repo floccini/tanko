@@ -108,7 +108,7 @@ fn an_interrupted_book_waits_again_and_leaves_no_partial_files() {
             format: Format::Mobi,
         },
         |event| {
-            if matches!(event, Event::Progress { done: 1, .. }) {
+            if matches!(event, Event::Progress { .. }) {
                 saved = fs::read(sandbox.data().join("fila.json")).unwrap();
             }
         },

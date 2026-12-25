@@ -2,11 +2,15 @@
 
 mod support;
 
-use std::{io::Cursor, path::PathBuf};
+use std::{
+    io::Cursor,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use image::{ImageFormat, Rgb, RgbImage};
 use support::{Sandbox, add, jpeg, run};
-use tanko_core::{Command, Estimate, Event, Fit, Format};
+use tanko_core::{BookId, Command, Core, Estimate, Event, Fit, Format};
 
 /// Uma imagem cheia de detalhe, que não encolhe como uma lisa.
 fn noisy(seed: u32, width: u32, height: u32) -> Vec<u8> {
@@ -33,17 +37,25 @@ fn heavy_folder(sandbox: &Sandbox, count: usize, megabytes: usize) -> PathBuf {
     folder
 }
 
-/// Põe a Fonte na Fila e pede a estimativa.
-fn estimate(sandbox: &Sandbox, source: &std::path::Path) -> Option<Estimate> {
-    let core = sandbox.core();
-    let id = match add(&core, &[source]).as_slice() {
+fn added(core: &Core, source: &Path) -> BookId {
+    match add(core, &[source]).as_slice() {
         [Event::Added { id, .. }] => *id,
         other => panic!("esperava o Livro na Fila, veio {other:?}"),
-    };
-    match run(&core, Command::EstimateEpub { id }).as_slice() {
+    }
+}
+
+fn ask(core: &Core, id: BookId) -> Option<Estimate> {
+    match run(core, Command::EstimateEpub { id }).as_slice() {
         [Event::EpubEstimate { estimate, .. }] => *estimate,
         other => panic!("esperava a estimativa, veio {other:?}"),
     }
+}
+
+/// Põe a Fonte na Fila e pede a estimativa.
+fn estimate(sandbox: &Sandbox, source: &Path) -> Option<Estimate> {
+    let core = sandbox.core();
+    let id = added(&core, source);
+    ask(&core, id)
 }
 
 #[test]
@@ -95,4 +107,41 @@ fn an_unreadable_source_has_no_estimate() {
     let source = sandbox.cbz("ruim.cbz", &[("1.jpg", b"nada".to_vec())]);
 
     assert_eq!(estimate(&sandbox, &source), None);
+}
+
+#[test]
+fn an_estimate_already_made_is_answered_without_reading_the_source_again() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("volume.cbz", &[("1.jpg", noisy(1, 300, 500))]);
+    let core = sandbox.core();
+    let id = added(&core, &source);
+    let first = ask(&core, id).unwrap();
+    // Outro conteúdo com a mesma data: só quem relê a Fonte perceberia.
+    let modified = std::fs::metadata(&source).unwrap().modified().unwrap();
+    std::fs::write(&source, b"nada").unwrap();
+    let file = std::fs::File::options().write(true).open(&source).unwrap();
+    file.set_modified(modified).unwrap();
+
+    assert_eq!(ask(&core, id), Some(first));
+
+    // Outro Perfil pede outra conta, e esta já não consegue ler.
+    run(
+        &core,
+        Command::SelectProfile {
+            id: "scribe".into(),
+        },
+    );
+    assert_eq!(ask(&core, id), None);
+    run(
+        &core,
+        Command::SelectProfile {
+            id: "paperwhite-2026".into(),
+        },
+    );
+    assert_eq!(ask(&core, id), Some(first));
+
+    // Um arquivo trocado, com data nova, é lido de novo.
+    file.set_modified(modified + Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(ask(&core, id), None);
 }

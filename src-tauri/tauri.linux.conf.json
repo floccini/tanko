@@ -5,8 +5,14 @@
     "category": "Utility",
     "shortDescription": "Converte mangás para o Kindle",
     "linux": {
-      "deb": { "desktopTemplate": "tanko.desktop" },
-      "rpm": { "desktopTemplate": "tanko.desktop" }
+      "deb": {
+        "desktopTemplate": "tanko.desktop",
+        "files": { "/usr/lib/udev/rules.d/70-tanko-kindle.rules": "udev/70-tanko-kindle.rules" }
+      },
+      "rpm": {
+        "desktopTemplate": "tanko.desktop",
+        "files": { "/usr/lib/udev/rules.d/70-tanko-kindle.rules": "udev/70-tanko-kindle.rules" }
+      }
     }
   }
 }

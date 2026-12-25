@@ -1,0 +1,98 @@
+//! A estimativa do tamanho do EPUB, feita antes da conversão.
+
+mod support;
+
+use std::{io::Cursor, path::PathBuf};
+
+use image::{ImageFormat, Rgb, RgbImage};
+use support::{Sandbox, add, jpeg, run};
+use tanko_core::{Command, Estimate, Event, Fit, Format};
+
+/// Uma imagem cheia de detalhe, que não encolhe como uma lisa.
+fn noisy(seed: u32, width: u32, height: u32) -> Vec<u8> {
+    let image = RgbImage::from_fn(width, height, |x, y| {
+        let mixed = (x ^ (y << 11) ^ (seed << 22)).wrapping_mul(0x9e37_79b1);
+        Rgb([(mixed >> 24) as u8; 3])
+    });
+    let mut data = Cursor::new(Vec::new());
+    image.write_to(&mut data, ImageFormat::Jpeg).unwrap();
+    data.into_inner()
+}
+
+/// Uma pasta com `count` imagens JPEG de `megabytes` cada, todas o mesmo
+/// arquivo no disco.
+fn heavy_folder(sandbox: &Sandbox, count: usize, megabytes: usize) -> PathBuf {
+    let mut data = jpeg(100);
+    // O que sobra depois do fim do JPEG vai junto no Perfil Original.
+    data.resize(megabytes * 1_000_000, 0);
+    let first = sandbox.file("pesado/000.jpg", &data);
+    let folder = first.parent().unwrap().to_path_buf();
+    for page in 1..count {
+        std::fs::hard_link(&first, folder.join(format!("{page:03}.jpg"))).unwrap();
+    }
+    folder
+}
+
+/// Põe a Fonte na Fila e pede a estimativa.
+fn estimate(sandbox: &Sandbox, source: &std::path::Path) -> Option<Estimate> {
+    let core = sandbox.core();
+    let id = match add(&core, &[source]).as_slice() {
+        [Event::Added { id, .. }] => *id,
+        other => panic!("esperava o Livro na Fila, veio {other:?}"),
+    };
+    match run(&core, Command::EstimateEpub { id }).as_slice() {
+        [Event::EpubEstimate { estimate, .. }] => *estimate,
+        other => panic!("esperava a estimativa, veio {other:?}"),
+    }
+}
+
+#[test]
+fn the_estimate_is_close_to_the_size_of_the_epub_that_comes_out() {
+    let sandbox = Sandbox::new();
+    sandbox.select("paperwhite-2018");
+    // Mais imagens que a amostra, com tamanhos diferentes e uma Página dupla.
+    let mut images: Vec<(String, Vec<u8>)> = (0..30)
+        .map(|i| (format!("{i:02}.jpg"), noisy(i, 300 + 20 * (i % 7), 500)))
+        .collect();
+    images.push(("30.jpg".into(), noisy(30, 800, 500)));
+    let entries: Vec<(&str, Vec<u8>)> = images
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.clone()))
+        .collect();
+    let source = sandbox.cbz("volume.cbz", &entries);
+
+    let estimated = estimate(&sandbox, &source).unwrap();
+
+    assert!(Sandbox::files_in(&sandbox.books()).is_empty());
+    let book = match sandbox.convert_to(&source, Format::Epub).pop() {
+        Some(Event::Completed { book, .. }) => book,
+        other => panic!("esperava um Livro, veio {other:?}"),
+    };
+    let real = std::fs::metadata(book).unwrap().len();
+    assert!(
+        estimated.bytes.abs_diff(real) < real / 10,
+        "estimou {} e saíram {real}",
+        estimated.bytes
+    );
+    assert_eq!(estimated.verdict, Fit::Fits);
+}
+
+#[test]
+fn a_book_over_the_send_to_kindle_limit_is_announced() {
+    for (count, verdict) in [(30, Fit::Fits), (38, Fit::Close), (42, Fit::TooLarge)] {
+        let sandbox = Sandbox::original();
+        let source = heavy_folder(&sandbox, count, 5);
+
+        let estimated = estimate(&sandbox, &source).unwrap();
+
+        assert_eq!(estimated.verdict, verdict, "{}", estimated.bytes);
+    }
+}
+
+#[test]
+fn an_unreadable_source_has_no_estimate() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("ruim.cbz", &[("1.jpg", b"nada".to_vec())]);
+
+    assert_eq!(estimate(&sandbox, &source), None);
+}

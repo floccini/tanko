@@ -18,8 +18,10 @@ import { useState } from "react";
 import { openSendToKindle, type SendToKindle } from "./core";
 import { Cover } from "./Cover";
 import { errorText } from "./errors";
+import { SizeWarning } from "./SizeWarning";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
+import { checkbox } from "./styles";
 
 const icons = {
   waiting: <Clock aria-hidden className="size-4 shrink-0 text-muted" />,
@@ -49,24 +51,32 @@ function ImageList({ names }: { names: string[] }) {
   );
 }
 
-function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> }) {
+/** O que se faz com um Livro pronto, lado a lado. */
+function DoneActions({ verdict, onShow }: { verdict: SendToKindle; onShow: () => void }) {
   const [failed, setFailed] = useState(false);
 
   return (
-    <div className="mt-1 text-sm">
-      {verdict === "tooLarge" && <p className="text-danger">{texts.sendToKindleTooLarge}</p>}
-      <Button
-        className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 font-medium hover:border-muted"
-        onClick={() =>
-          openSendToKindle().then(
-            () => setFailed(false),
-            () => setFailed(true),
-          )
-        }
-      >
-        {texts.sendToKindle}
-        <ExternalLink aria-hidden className="size-4" />
-      </Button>
+    <div className="mt-2 text-sm">
+      {verdict === "tooLarge" && <p className="mb-2 text-danger">{texts.sendToKindleTooLarge}</p>}
+      <div className="flex flex-wrap gap-2">
+        {verdict && (
+          <Button
+            className={`${action} inline-flex items-center gap-2`}
+            onClick={() =>
+              openSendToKindle().then(
+                () => setFailed(false),
+                () => setFailed(true),
+              )
+            }
+          >
+            {texts.sendToKindle}
+            <ExternalLink aria-hidden className="size-4" />
+          </Button>
+        )}
+        <Button className={action} onClick={onShow}>
+          {texts.showBook}
+        </Button>
+      </div>
       {failed && <p className="mt-1 text-danger select-text">{texts.sendToKindleFailed}</p>}
     </div>
   );
@@ -78,6 +88,8 @@ type Props = {
   book: QueuedBook;
   /** Muda quando a Capa precisa ser pedida de novo. */
   version: string;
+  /** Muda quando o tamanho do EPUB precisa ser estimado de novo; vazio se não vai sair um. */
+  estimateVersion: string;
   /** Ausente quando o Livro não pode entrar em uma Junção. */
   selected?: boolean;
   onSelect: (selected: boolean) => void;
@@ -92,6 +104,7 @@ type Props = {
 export function BookRow({
   book,
   version,
+  estimateVersion,
   selected,
   onSelect,
   onUnjoin,
@@ -118,7 +131,7 @@ export function BookRow({
           aria-label={texts.join.select(book.name)}
           checked={selected}
           onCheckedChange={onSelect}
-          className="mt-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded border border-muted data-[checked]:border-accent data-[checked]:bg-accent data-[checked]:text-on-accent"
+          className={`${checkbox} mt-1`}
         >
           <Checkbox.Indicator>
             <Check aria-hidden className="size-4" />
@@ -150,6 +163,12 @@ export function BookRow({
               ? texts.incomplete(state.missing.length)
               : texts.states[state.step]}
         </p>
+        {estimateVersion && state.step !== "done" && state.step !== "converting" && !missing && (
+          <SizeWarning
+            key={`${estimateVersion} ${book.source} ${book.parts.map((part) => part.id).join()}`}
+            id={book.id}
+          />
+        )}
         {state.step === "converting" && (
           <Progress.Root
             aria-label={texts.progressLabel(book.name)}
@@ -162,17 +181,12 @@ export function BookRow({
           </Progress.Root>
         )}
         {state.step === "done" && (
-          <>
-            <p className="text-sm break-all text-muted select-text">{state.book}</p>
-            <Button className={`${action} mt-2`} onClick={onShow}>
-              {texts.showBook}
-            </Button>
-          </>
+          <p className="truncate text-sm text-muted select-text" title={state.book}>
+            {state.book}
+          </p>
         )}
         {incomplete && <ImageList names={state.missing} />}
-        {state.step === "done" && state.sendToKindle && (
-          <SendToKindleButton verdict={state.sendToKindle} />
-        )}
+        {state.step === "done" && <DoneActions verdict={state.sendToKindle} onShow={onShow} />}
         {joined && state.step !== "done" && state.step !== "converting" && (
           <Button className={`${action} mt-2`} onClick={onUnjoin}>
             {texts.join.undo}

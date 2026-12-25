@@ -86,6 +86,70 @@ pub struct Book<'a> {
     pub external_cover: Option<&'a Path>,
 }
 
+/// Quantas imagens da Fonte a estimativa converte, no máximo.
+const SAMPLES: usize = 16;
+/// O que cada Página leva no EPUB além da imagem: o XHTML e os cabeçalhos.
+const PAGE_OVERHEAD: u64 = 1024;
+
+/// O tamanho aproximado do EPUB, sem gravar nada: converte na memória algumas
+/// imagens espalhadas pela Fonte e estende a média às outras. Uma imagem que
+/// não abre fica fora da conta.
+pub fn estimate_epub(source: &Source, options: &Options) -> Result<u64, Error> {
+    let &Options {
+        profile,
+        adjustments,
+        direction,
+        double_pages,
+        ..
+    } = options;
+    let mut pages = Pages::open(source)?;
+    let count = pages.len();
+    let samples = count.min(SAMPLES);
+    // O meio de cada trecho, para a capa e os créditos não pesarem demais.
+    let picked: Vec<usize> = (0..samples)
+        .map(|i| (2 * i + 1) * count / (2 * samples))
+        .collect();
+    let mut tones = Histogram::default();
+    if adjustments.contrast && profile.screen.is_some() {
+        for &index in &picked {
+            if let Ok((_, data)) = pages.read(index) {
+                page::measure(&data, profile, &adjustments, &mut tones);
+            }
+        }
+    }
+    let levels = tones.levels();
+    let (mut bytes, mut read) = (0u64, 0u64);
+    let mut names = Vec::new();
+    for index in picked {
+        let views = pages.read(index).and_then(|(name, data)| {
+            page::render(
+                &name,
+                data,
+                profile,
+                &adjustments,
+                levels.as_ref(),
+                direction,
+                page::Shows::Pages(double_pages),
+            )
+        });
+        match views {
+            Ok(views) => {
+                read += 1;
+                bytes += views
+                    .iter()
+                    .map(|view| view.jpeg.len() as u64 + PAGE_OVERHEAD)
+                    .sum::<u64>();
+            }
+            Err(Error::CorruptImages { names: corrupt }) => names.extend(corrupt),
+            Err(error) => return Err(error),
+        }
+    }
+    if read == 0 {
+        return Err(Error::NoReadableImages { names });
+    }
+    Ok(bytes * count as u64 / read)
+}
+
 /// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,

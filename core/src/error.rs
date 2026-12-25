@@ -35,6 +35,14 @@ pub enum Error {
         folder: String,
     },
     DiskFull,
+    /// Não há Kindle ligado por cabo.
+    NoKindle,
+    /// O Kindle foi desconectado no meio da cópia.
+    DeviceDisconnected,
+    /// O Livro não cabe no Kindle.
+    DeviceFull,
+    /// O arquivo do Livro pronto não está mais onde foi gravado.
+    BookNotFound,
     Write {
         detail: String,
     },

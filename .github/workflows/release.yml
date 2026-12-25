@@ -1,0 +1,52 @@
+# Uma tag vX.Y.Z publica o instalador do Windows em uma release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  versao:
+    name: Versão da tag
+    runs-on: ubuntu-latest
+    outputs:
+      versao: ${{ steps.tag.outputs.versao }}
+    steps:
+      - id: tag
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          if ! [[ "$versao" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::A tag deve ser como v1.2.3 ou v1.2.3-rc.1, e não $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+
+  # Os mesmos testes e o mesmo instalador de cada push.
+  ci:
+    needs: versao
+    uses: ./.github/workflows/ci.yml
+    with:
+      versao: ${{ needs.versao.outputs.versao }}
+
+  publicar:
+    name: Publicar a release
+    needs: [versao, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tanko-windows
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSAO: ${{ needs.versao.outputs.versao }}
+        run: |
+          previa=()
+          if [[ "$VERSAO" == *-* ]]; then previa=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "Tanko_${VERSAO}_x64-setup.exe" \
+            --verify-tag --title "Tankō $VERSAO" --generate-notes "${previa[@]}"

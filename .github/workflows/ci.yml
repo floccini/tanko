@@ -1,6 +1,15 @@
 name: CI
 
-on: push
+on:
+  push:
+    # Tags ficam com o release.yml, que chama este arquivo.
+    branches: ["**"]
+  workflow_call:
+    inputs:
+      versao:
+        description: Versão do instalador; vazio usa a do projeto
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -31,11 +40,26 @@ jobs:
           cache: npm
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
-      - run: npx tauri build --no-bundle
-      # Para abrir o app sem compilar: baixe na página da execução.
+      - name: Gerar o instalador
+        shell: pwsh
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: |
+          if ($env:VERSAO) {
+            @{ version = $env:VERSAO } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/versao.json"
+            npx tauri build --config "$env:RUNNER_TEMP/versao.json"
+          } else {
+            npx tauri build
+          }
+      - name: Testar o instalador
+        shell: pwsh
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/testar-instalador.ps1 -Versao $env:VERSAO
+      # Para testar sem release: baixe na página da execução.
       - uses: actions/upload-artifact@v7
         with:
           name: tanko-windows
-          path: target/release/tanko.exe
+          path: target/release/bundle/nsis/Tanko_*-setup.exe
           if-no-files-found: error
           retention-days: 14

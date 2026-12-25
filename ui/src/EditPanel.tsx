@@ -103,6 +103,17 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
     else setPicked({ from: "page", image: value.slice("page:".length) });
   }
 
+  // A grade mostra só a primeira imagem do Livro ou, em uma Junção, de cada
+  // Capítulo: com todas elas, a tela trava. Uma Capa já escolhida que não é uma
+  // dessas continua à vista.
+  const firsts =
+    parts.length === 0
+      ? [ordered?.[0]]
+      : parts.map((part) => ordered?.find((image) => image.key.startsWith(`${part.id}/`)));
+  const offered = ordered?.filter(
+    (image) => firsts.includes(image) || (current.from === "page" && current.image === image.key),
+  );
+
   async function chooseImage() {
     const path = await open({
       title: texts.edit.imageDialogTitle,
@@ -189,6 +200,9 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
                 <p className="text-sm text-danger">{texts.edit.noImages}</p>
               )}
               {images === undefined && <p className="text-sm text-muted">{texts.edit.loading}</p>}
+              <p className="text-sm text-muted">
+                {parts.length > 0 ? texts.edit.joinedCover : texts.edit.singleCover}
+              </p>
               <Button className={`${quiet} self-start`} onClick={chooseImage}>
                 {texts.edit.chooseImage}
               </Button>
@@ -219,22 +233,26 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
                     />
                   </Option>
                 )}
-                {ordered?.map((image, index) => (
-                  <Option
-                    key={image.key}
-                    value={`page:${image.key}`}
-                    label={texts.edit.image(index + 1, image.name)}
-                    title={image.name}
-                    caption={index + 1}
-                  >
-                    <Cover
-                      id={book.id}
-                      choice={{ from: "page", image: image.key }}
-                      version={version}
-                      className="aspect-[3/4] w-full"
-                    />
-                  </Option>
-                ))}
+                {offered?.map((image) => {
+                  const index = ordered?.indexOf(image) ?? 0;
+                  const chapter = firsts.indexOf(image);
+                  return (
+                    <Option
+                      key={image.key}
+                      value={`page:${image.key}`}
+                      label={texts.edit.image(index + 1, image.name)}
+                      title={image.name}
+                      caption={chapter < 0 ? texts.edit.current : chapter + 1}
+                    >
+                      <Cover
+                        id={book.id}
+                        choice={{ from: "page", image: image.key }}
+                        version={version}
+                        className="aspect-[3/4] w-full"
+                      />
+                    </Option>
+                  );
+                })}
               </RadioGroup>
               {book.webCover !== null && (
                 <p className="text-sm text-muted">{texts.edit.webCredit}</p>

@@ -20,6 +20,19 @@ use crate::{
     source::{Pages, Source},
 };
 
+/// Apaga o que uma conversão interrompida deixou pelo caminho: a área de
+/// trabalho e as cópias pela metade nas pastas de destino.
+pub fn remove_leftovers(work: &Path, destinations: &[&Path]) {
+    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("job-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    for dir in destinations {
+        destination::remove_temporaries(dir);
+    }
+}
+
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
 struct WorkDir(PathBuf);
 

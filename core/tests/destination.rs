@@ -322,13 +322,14 @@ fn titles_windows_would_refuse_become_valid_file_names() {
         (long.as_str(), format!("{}.mobi", "á".repeat(100))),
     ];
 
-    for (name, expected) in cases {
+    // O núcleo reaberto lembra dos Concluídos, então os números seguem.
+    for (id, (name, expected)) in (1..).zip(cases) {
         let events = sandbox.convert(&source(&sandbox, name));
 
         assert_eq!(
             events.last(),
             Some(&Event::Completed {
-                id: 1,
+                id,
                 book: sandbox.books().join(expected),
                 send_to_kindle: None,
                 missing: vec![]

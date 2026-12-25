@@ -78,9 +78,12 @@ fn main() -> ExitCode {
         Event::Waiting { .. }
         | Event::Started { .. }
         | Event::Removed { .. }
+        | Event::Located { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }
+        | Event::NotSaved { .. }
+        | Event::SavedDataDamaged
         | Event::Profiles { .. } => {}
     };
     if let Some(id) = profile {

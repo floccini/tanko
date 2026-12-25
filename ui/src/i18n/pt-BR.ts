@@ -32,6 +32,23 @@ export const texts = {
     skipped: "Pulado: o arquivo já existe",
   },
   remove: (title: string) => `Tirar “${title}” da Fila`,
+  clear: (title: string) => `Limpar “${title}” dos Concluídos (o arquivo fica)`,
+  done: (count: number) => `Concluídos (${count})`,
+  clearAll: "Limpar tudo",
+  showBook: "Abrir pasta",
+  sourceMissing: "Fonte não encontrada",
+  locateFile: "Localizar arquivo",
+  locateFolder: "Localizar pasta",
+  removeMissing: "Remover",
+  locateTitle: (title: string) => `Onde está “${title}” agora?`,
+  closeTitle: "Fechar o Tankō?",
+  closeQuestion:
+    "Há uma conversão em andamento. Se fechar agora, o Livro volta para a Fila e terá de ser convertido de novo.",
+  closeConfirm: "Fechar",
+  closeCancel: "Continuar convertendo",
+  notSaved: "Não consegui salvar a Fila. Ela pode voltar diferente quando o Tankō for reaberto.",
+  damaged: "Parte da Fila salva estava danificada e não voltou. Nenhum arquivo foi apagado.",
+  showFailed: "Não achei o Livro. Ele pode ter sido movido ou apagado.",
   progressLabel: (title: string) => `Progresso de “${title}”`,
   incomplete: (count: number) =>
     count === 1

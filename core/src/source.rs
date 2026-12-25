@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
 use crate::{Error, natural};
@@ -15,7 +16,8 @@ use crate::{Error, natural};
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// O que o usuário entrega para virar um Livro.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Source {
     /// Um CBZ, um ZIP, uma pasta ou uma imagem.
     Path(PathBuf),
@@ -60,6 +62,14 @@ impl Source {
             Source::Path(path) => path,
             // `group` nunca forma uma Fonte sem imagens.
             Source::Images(paths) => &paths[0],
+        }
+    }
+
+    /// Se tudo o que a Fonte reúne ainda está no lugar.
+    pub fn exists(&self) -> bool {
+        match self {
+            Source::Path(path) => path.exists(),
+            Source::Images(paths) => paths.iter().all(|path| path.exists()),
         }
     }
 

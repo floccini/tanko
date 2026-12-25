@@ -3,7 +3,7 @@
 // Sem janela de console no Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use tanko_core::{Command, Core, Event, Folders};
 use tauri::{Manager, State, ipc::Channel};
@@ -33,8 +33,21 @@ async fn execute(
     .map_err(|e| e.to_string())
 }
 
+/// Mostra o arquivo do Livro, selecionado, na pasta dele.
+#[tauri::command]
+fn show_book(book: PathBuf) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(book).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
+        // Tem de ser o primeiro plugin. Duas janelas gravariam a mesma Fila.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -50,7 +63,11 @@ fn main() {
             })));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![execute, open_send_to_kindle])
+        .invoke_handler(tauri::generate_handler![
+            execute,
+            show_book,
+            open_send_to_kindle
+        ])
         .run(tauri::generate_context!())
         .expect("não foi possível abrir o Tankō");
 }

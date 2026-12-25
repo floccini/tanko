@@ -22,8 +22,10 @@ export type Format = "mobi" | "azw3" | "epub";
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
+  | { type: "restore" | "clearDone" }
   | { type: "add"; sources: string[] }
   | { type: "remove"; id: number }
+  | { type: "locate"; id: number; sources: string[] }
   | { type: "convertAnyway"; id: number; format: Format }
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
@@ -37,7 +39,7 @@ export type Choice = "replace" | "skip" | "keepBoth";
 
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
-  | { type: "added"; id: number; source: string; title: string }
+  | { type: "added" | "located"; id: number; source: string; title: string }
   | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
   | {
@@ -52,6 +54,8 @@ export type BookEvent =
 
 export type CoreEvent =
   | BookEvent
+  | { type: "savedDataDamaged" }
+  | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }
   | { type: "settings"; settings: { format: Format; destination: string | null }; folder: string }
   | { type: "settingsNotSaved"; error: CoreError }
@@ -65,4 +69,9 @@ export async function execute(command: CoreCommand, onEvent: (event: CoreEvent) 
   const channel = new Channel<CoreEvent>();
   channel.onmessage = onEvent;
   await invoke("execute", { command, onEvent: channel });
+}
+
+/** Mostra o arquivo do Livro na pasta dele. */
+export async function showBook(book: string) {
+  await invoke("show_book", { book });
 }

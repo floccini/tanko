@@ -31,12 +31,26 @@ pub struct Destination {
     pub create: bool,
 }
 
+/// Começo do nome das cópias em andamento. É só nosso, para que a sobra de uma
+/// interrupção possa ser apagada sem risco.
+const TEMPORARY: &str = ".tanko-";
+
+pub fn remove_temporaries(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(TEMPORARY) && name.ends_with(".tmp") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Um nome de arquivo novo e vazio, que não é de mais ninguém.
 fn temporary(dir: &Path) -> io::Result<PathBuf> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(".tanko-{}-{next}.tmp", std::process::id()));
+        let path = dir.join(format!("{TEMPORARY}{}-{next}.tmp", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => return Ok(path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}

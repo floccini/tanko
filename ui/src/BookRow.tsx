@@ -27,6 +27,9 @@ const icons = {
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
 
+const action =
+  "cursor-pointer rounded-md border border-line px-3 py-1 text-sm font-medium text-ink hover:border-muted";
+
 /** Todas as imagens, roláveis quando são muitas. */
 function ImageList({ names }: { names: string[] }) {
   return (
@@ -65,11 +68,20 @@ function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> })
   );
 }
 
-type Props = { book: QueuedBook; onRemove: () => void; onConvertAnyway: () => void };
+type Props = {
+  book: QueuedBook;
+  onRemove: () => void;
+  onLocate: (folder: boolean) => void;
+  onShow: () => void;
+  onConvertAnyway: () => void;
+};
 
-export function BookRow({ book, onRemove, onConvertAnyway }: Props) {
+export function BookRow({ book, onRemove, onLocate, onShow, onConvertAnyway }: Props) {
   const { state } = book;
   const incomplete = state.step === "done" && state.missing.length > 0;
+  const missing = state.step === "failed" && state.error.kind === "sourceNotFound";
+  const removeLabel =
+    state.step === "done" ? texts.clear(book.title) : texts.remove(book.title);
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
@@ -83,7 +95,11 @@ export function BookRow({ book, onRemove, onConvertAnyway }: Props) {
           {book.title}
         </p>
         <p className="text-sm text-muted">
-          {incomplete ? texts.incomplete(state.missing.length) : texts.states[state.step]}
+          {missing
+            ? texts.sourceMissing
+            : incomplete
+              ? texts.incomplete(state.missing.length)
+              : texts.states[state.step]}
         </p>
         {state.step === "converting" && (
           <Progress.Root
@@ -97,13 +113,34 @@ export function BookRow({ book, onRemove, onConvertAnyway }: Props) {
           </Progress.Root>
         )}
         {state.step === "done" && (
-          <p className="text-sm break-all text-muted select-text">{state.book}</p>
+          <>
+            <p className="text-sm break-all text-muted select-text">{state.book}</p>
+            <Button className={`${action} mt-2`} onClick={onShow}>
+              {texts.showBook}
+            </Button>
+          </>
         )}
         {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && state.sendToKindle && (
           <SendToKindleButton verdict={state.sendToKindle} />
         )}
-        {state.step === "failed" && (
+        {missing && (
+          <>
+            <p className="text-sm break-all text-muted select-text">{book.source}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button className={action} onClick={() => onLocate(false)}>
+                {texts.locateFile}
+              </Button>
+              <Button className={action} onClick={() => onLocate(true)}>
+                {texts.locateFolder}
+              </Button>
+              <Button className={action} onClick={onRemove}>
+                {texts.removeMissing}
+              </Button>
+            </div>
+          </>
+        )}
+        {state.step === "failed" && !missing && (
           <div className="mt-1 text-sm text-danger">
             <p className="font-medium break-words">{errorText(state.error)}</p>
             {"names" in state.error && <ImageList names={state.error.names} />}
@@ -127,8 +164,8 @@ export function BookRow({ book, onRemove, onConvertAnyway }: Props) {
       {state.step !== "converting" && (
         <Button
           className="size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink"
-          aria-label={texts.remove(book.title)}
-          title={texts.remove(book.title)}
+          aria-label={removeLabel}
+          title={removeLabel}
           onClick={onRemove}
         >
           <X aria-hidden className="mx-auto size-4" />

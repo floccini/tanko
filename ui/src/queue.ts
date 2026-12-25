@@ -1,4 +1,4 @@
-/** A Fila como a tela a vê: montada só com os eventos do núcleo. */
+/** A Fila e os Concluídos como a tela os vê: montada só com os eventos do núcleo. */
 import type { BookEvent, CoreError, SendToKindle } from "./core";
 
 export type BookState =
@@ -19,6 +19,12 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
       if (books.some((book) => book.id === event.id)) return books;
       const { id, source, title } = event;
       return [...books, { id, source, title, state: { step: "waiting" } }];
+    }
+    case "located": {
+      const { id, source, title } = event;
+      return books.map((book) =>
+        book.id === id ? { id, source, title, state: { step: "waiting" } } : book,
+      );
     }
     case "removed":
       return books.filter((book) => book.id !== event.id);

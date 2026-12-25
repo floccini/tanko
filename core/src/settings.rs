@@ -27,6 +27,8 @@ pub struct Settings {
     #[serde(alias = "double_pages")]
     pub double_pages: DoublePages,
     pub adjustments: Adjustments,
+    /// Desliga a busca do autor na internet, que vem ligada.
+    pub skip_author_search: bool,
 }
 
 /// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.

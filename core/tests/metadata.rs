@@ -23,6 +23,7 @@ fn details(title: &str, series: &str, volume: Option<u32>) -> Details {
         title: title.into(),
         series: series.into(),
         volume,
+        ..Details::default()
     }
 }
 
@@ -479,4 +480,96 @@ fn a_source_that_cannot_be_read_has_no_preview() {
     let events = run(&core, Command::ListImages { id: 1 });
 
     assert!(matches!(events[..], [Event::PreviewFailed { id: 1, .. }]));
+}
+
+/// Converte a Fonte no Formato e devolve o autor gravado no Livro.
+fn author_in(sandbox: &Sandbox, source: &Path, format: Format, read: Read) -> String {
+    let core = sandbox.core();
+    add(&core, &[source]);
+    let events = run(&core, Command::ConvertQueue { format });
+    let book = events.iter().find_map(|event| match event {
+        Event::Completed { book, .. } => Some(book.clone()),
+        _ => None,
+    });
+    read(&book.expect("não converteu")).author
+}
+
+#[test]
+fn the_author_comes_from_comic_info_and_wins_over_the_name() {
+    let cases = [
+        (
+            "<Writer>Autora &amp; Cia</Writer><Penciller>Desenho</Penciller>",
+            "Autora & Cia",
+        ),
+        ("<Penciller>Desenho</Penciller>", "Desenho"),
+    ];
+    for (xml, author) in cases {
+        for (format, read, _) in FORMATS {
+            let sandbox = Sandbox::new();
+            let source = sandbox.cbz(
+                "[Outro] Obra.cbz",
+                &[("ComicInfo.xml", comic_info(xml)), ("1.jpg", jpeg(10))],
+            );
+            assert_eq!(author_in(&sandbox, &source, format, read), author);
+        }
+    }
+}
+
+#[test]
+fn brackets_at_the_start_of_the_name_give_the_author() {
+    let cases = [
+        ("[Fulana] Obra v02", "Obra", "Obra", Some(2), "Fulana"),
+        ("[Fulana_Silva]_Obra", "Obra", "", None, "Fulana Silva"),
+        // Um número, ou colchetes sem mais nada, não são autor.
+        ("[2019] Obra", "[2019] Obra", "", None, ""),
+        ("[Obra]", "[Obra]", "", None, ""),
+    ];
+    for (stem, title, series, volume, author) in cases {
+        let sandbox = Sandbox::new();
+        let source = sandbox.cbz(&format!("{stem}.cbz"), &[("1.jpg", jpeg(10))]);
+
+        let info = added(&sandbox.core(), &source);
+
+        let expected = Details {
+            author: author.into(),
+            ..details(title, series, volume)
+        };
+        assert_eq!(info.details, expected, "{stem}");
+    }
+}
+
+#[test]
+fn a_book_without_an_author_is_signed_by_the_app() {
+    for (format, read, _) in FORMATS {
+        let sandbox = Sandbox::new();
+        let source = sandbox.cbz("Obra.cbz", &[("1.jpg", jpeg(10))]);
+        assert_eq!(author_in(&sandbox, &source, format, read), "Tankō");
+    }
+}
+
+#[test]
+fn a_typed_author_reaches_every_format_and_survives_reopening() {
+    for (format, read, extension) in FORMATS {
+        let sandbox = Sandbox::new();
+        let source = sandbox.cbz("Obra.cbz", &[("1.jpg", jpeg(10))]);
+        let core = sandbox.core();
+        add(&core, &[&source]);
+        run(
+            &core,
+            Command::Edit {
+                id: 1,
+                details: Details {
+                    author: "  Fulana  de Tal ".into(),
+                    ..details("Obra", "", None)
+                },
+            },
+        );
+        drop(core);
+        let core = sandbox.core();
+        run(&core, Command::Restore);
+        run(&core, Command::ConvertQueue { format });
+
+        let book = sandbox.books().join(format!("Obra.{extension}"));
+        assert_eq!(read(&book).author, "Fulana de Tal");
+    }
 }

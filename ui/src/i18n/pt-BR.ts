@@ -58,6 +58,10 @@ export const texts = {
       help: "De leve e igual no Livro inteiro, para scans lavados.",
     },
   },
+  authorSearch: {
+    name: "Procurar o autor na internet",
+    help: "Quando o arquivo não diz o autor, envia só o nome da série ao AniList.",
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
@@ -116,6 +120,7 @@ export const texts = {
     name: "Título",
     series: "Série",
     volume: "Volume",
+    author: "Autor",
     help: "No Kindle, o nome do Livro junta série, volume e título.",
     cover: "Capa",
     image: (position: number, name: string) => `Imagem ${position}: ${name}`,

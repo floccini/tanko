@@ -1,4 +1,4 @@
-//! Título, série e volume de um Livro: de onde vêm e como viram o nome dele.
+//! Título, série, volume e autor de um Livro: de onde vêm e como viram o nome dele.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,8 @@ pub struct Details {
     /// Vazia quando o Livro não é de uma série.
     pub series: String,
     pub volume: Option<u32>,
+    /// Vazio quando não se sabe quem é.
+    pub author: String,
 }
 
 impl Details {
@@ -41,6 +43,12 @@ impl Details {
         let Some(first) = parts.first().map(|part| &part.details) else {
             return Self::default();
         };
+        // Só vale o autor que é o mesmo em todas.
+        let author = if parts.iter().all(|p| p.details.author == first.author) {
+            first.author.clone()
+        } else {
+            String::new()
+        };
         let same_series = !first.series.is_empty()
             && parts
                 .iter()
@@ -51,11 +59,13 @@ impl Details {
                 title: first.series.clone(),
                 series: first.series.clone(),
                 volume: first.volume.filter(|_| same_volume),
+                author,
             };
         }
         let names: Vec<String> = parts.iter().map(|p| p.details.name()).collect();
         Self {
             title: in_common(&names).unwrap_or_else(|| first.name()),
+            author,
             ..Self::default()
         }
     }
@@ -71,6 +81,7 @@ impl Details {
             title,
             series: clean(&self.series),
             volume: self.volume,
+            author: clean(&self.author),
         }
     }
 
@@ -88,6 +99,7 @@ impl Details {
             title: first(&info.title, &first(&info.series, &named.title)),
             series: first(&info.series, &named.series),
             volume: info.volume.or(named.volume),
+            author: first(&info.author, &named.author),
         }
         .cleaned(source)
     }
@@ -199,6 +211,10 @@ fn from_comic_info(data: &[u8]) -> Option<Details> {
         title: field("Title"),
         series: field("Series"),
         volume: field("Volume").parse().ok().filter(|&v| v < FIRST_YEAR),
+        // Quem escreveu; na falta, quem desenhou.
+        author: Some(field("Writer"))
+            .filter(|writer| !writer.is_empty())
+            .unwrap_or_else(|| field("Penciller")),
     })
 }
 
@@ -218,10 +234,27 @@ fn decode(data: &[u8]) -> Option<String> {
     }
 }
 
+/// `[Autor] Obra` diz o autor; o resto é lido como um nome sem ele.
+fn from_name(stem: &str) -> Details {
+    let tagged = stem
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(author, rest)| (author.trim(), rest.trim_start_matches([' ', '_'])))
+        // Um número entre colchetes é o ano ou o capítulo.
+        .filter(|(author, rest)| author.chars().any(char::is_alphabetic) && !rest.is_empty());
+    match tagged {
+        Some((author, rest)) => Details {
+            author: author.replace('_', " "),
+            ..without_author(rest)
+        },
+        None => without_author(stem),
+    }
+}
+
 /// `One Piece v01` é "One Piece", volume 1. Aceita "v", "vol" e "volume",
 /// seguidos de marcas entre parênteses ou colchetes e de um subtítulo depois de
 /// " - ". Sem isso, o nome inteiro é o título.
-fn from_name(stem: &str) -> Details {
+fn without_author(stem: &str) -> Details {
     parse_volume(stem).unwrap_or_else(|| Details {
         title: stem.to_string(),
         ..Details::default()
@@ -253,6 +286,7 @@ fn parse_volume(stem: &str) -> Option<Details> {
         title: subtitle,
         series,
         volume: Some(volume),
+        author: String::new(),
     })
 }
 

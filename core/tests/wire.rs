@@ -21,6 +21,7 @@ fn the_screen_receives_the_settings_under_the_names_it_reads() {
             "profile": "",
             "readingDirection": "rtl",
             "doublePages": "split",
+            "skipAuthorSearch": false,
             "adjustments": {
                 "cropMargins": true,
                 "cropPageNumbers": false,

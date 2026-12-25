@@ -10,7 +10,9 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use image::ImageFormat;
 
 use crate::{
-    BookId, Core, Error, Event, Format, PagesKey, book, preview,
+    BookId, Core, Error, Event, Format, PagesKey,
+    adjust::Histogram,
+    book, page, preview,
     source::{Pages, Source},
 };
 
@@ -115,14 +117,27 @@ impl Core {
                     skip_corrupt: true,
                 };
                 let mut pages = Pages::open(&key.source)?;
-                let total = book::Treatment::measures(&pages, &options);
-                let treatment = book::Treatment::of(&mut pages, &options, &mut |done| {
-                    on_event(Event::Measuring { id, done, total });
-                    !previews.is_closed(session)
-                });
-                let Some(treatment) = treatment else {
-                    return Ok(None);
+                let mut tones = Histogram::default();
+                let total = if book::Treatment::measures(&options) {
+                    pages.len()
+                } else {
+                    0
                 };
+                for index in 0..total {
+                    // O que não puder ser lido fica fora, como na conversão.
+                    if let Ok((_, data)) = pages.read(index) {
+                        page::measure(&data, options.profile, &options.adjustments, &mut tones);
+                    }
+                    on_event(Event::Measuring {
+                        id,
+                        done: index + 1,
+                        total,
+                    });
+                    if previews.is_closed(session) {
+                        return Ok(None);
+                    }
+                }
+                let treatment = book::Treatment::new(&mut pages, &options, &tones);
                 Open {
                     session,
                     key,

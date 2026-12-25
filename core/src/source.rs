@@ -282,6 +282,8 @@ pub struct Pages(Vec<Section>);
 
 /// Um trecho das Páginas: a Fonte inteira ou uma das reunidas em uma Junção.
 struct Section {
+    /// O nome da Fonte, para dizer qual está sendo aberta.
+    name: String,
     /// Só em uma Junção: o Livro que a Fonte era e o nome dele.
     part: Option<(BookId, String)>,
     pages: Listing,
@@ -291,10 +293,16 @@ impl Pages {
     pub fn open(source: &Source) -> Result<Self, Error> {
         let Source::Joined(parts) = source else {
             let pages = Listing::open(source)?;
-            return Ok(Self(vec![Section { part: None, pages }]));
+            let name = source.title();
+            return Ok(Self(vec![Section {
+                name,
+                part: None,
+                pages,
+            }]));
         };
         let sections = parts.iter().map(|part| {
             Ok(Section {
+                name: part.source.title(),
                 part: Some((part.id, part.details.name())),
                 pages: Listing::open(&part.source)?,
             })
@@ -304,6 +312,30 @@ impl Pages {
 
     pub fn len(&self) -> usize {
         self.0.iter().map(|section| section.pages.len()).sum()
+    }
+
+    /// As Fontes, em ordem de leitura: o nome de cada uma e quantas imagens
+    /// tem.
+    pub fn sources(&self) -> Vec<(String, usize)> {
+        self.0
+            .iter()
+            .map(|section| (section.name.clone(), section.pages.len()))
+            .collect()
+    }
+
+    /// Se há um pacote que só entrega as imagens depois de descompactado.
+    pub fn needs_unpacking(&self) -> bool {
+        self.0.iter().any(|section| {
+            matches!(
+                section.pages.package,
+                Some(Package::SevenZ(_) | Package::Rar(_))
+            )
+        })
+    }
+
+    /// Descompacta de uma vez a Fonte de número `source`, se ela precisa.
+    pub fn unpack(&mut self, source: usize) -> Result<(), Error> {
+        self.0[source].pages.unpack()
     }
 
     /// O trecho da posição `page` e a posição dentro dele.
@@ -321,7 +353,7 @@ impl Pages {
     /// Capítulo, e as subpastas dela são Capítulos com o nome dela na frente.
     pub fn chapter(&self, page: usize) -> Option<(usize, String)> {
         let (section, page) = self.find(page);
-        let Section { part, pages } = &self.0[section];
+        let Section { part, pages, .. } = &self.0[section];
         let label = match (part, pages.chapter(page)) {
             (None, folder) => folder?,
             (Some((_, name)), None) => name.clone(),
@@ -334,7 +366,7 @@ impl Pages {
     /// dela. Em uma Junção, a identificação não muda com a ordem.
     pub fn key(&self, page: usize) -> (String, String) {
         let (section, page) = self.find(page);
-        let Section { part, pages } = &self.0[section];
+        let Section { part, pages, .. } = &self.0[section];
         let (key, name) = pages.key(page);
         match part {
             Some((id, part)) => (part_key(*id, &key), format!("{part}/{name}")),
@@ -344,7 +376,11 @@ impl Pages {
 
     pub fn comic_info(&mut self) -> Option<Vec<u8>> {
         match self.0.as_mut_slice() {
-            [Section { part: None, pages }] => pages.comic_info(),
+            [
+                Section {
+                    part: None, pages, ..
+                },
+            ] => pages.comic_info(),
             _ => None,
         }
     }
@@ -353,7 +389,7 @@ impl Pages {
     /// Junção, o nome diz de qual Fonte ela é.
     pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
         let (section, page) = self.find(page);
-        let Section { part, pages } = &mut self.0[section];
+        let Section { part, pages, .. } = &mut self.0[section];
         let part = part.as_ref();
         let named = |name: String| match part {
             Some((_, part)) => format!("{part}/{name}"),
@@ -555,6 +591,31 @@ impl Listing {
 
     fn len(&self) -> usize {
         self.images.len()
+    }
+
+    fn unpack(&mut self) -> Result<(), Error> {
+        let mut entries: Vec<usize> = (self.images.iter())
+            .filter_map(|image| match image.origin {
+                Origin::Entry(index) => Some(index),
+                Origin::File(_) => None,
+            })
+            .collect();
+        // A última primeiro: chegar até ela descompacta as anteriores.
+        entries.sort_unstable_by(|a, b| b.cmp(a));
+        match &mut self.package {
+            Some(Package::SevenZ(package)) => {
+                for index in entries {
+                    package.extract(index, MAX_IMAGE_BYTES)?;
+                }
+            }
+            Some(Package::Rar(package)) => {
+                for index in entries {
+                    package.extract(index, MAX_IMAGE_BYTES)?;
+                }
+            }
+            Some(Package::Zip(_)) | None => {}
+        }
+        Ok(())
     }
 
     /// O Capítulo da imagem na posição `page`: as pastas onde ela está.

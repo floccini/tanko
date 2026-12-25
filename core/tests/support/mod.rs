@@ -58,6 +58,10 @@ impl Sandbox {
         self.dir.path().join("trabalho")
     }
 
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("dados")
+    }
+
     pub fn cbz(&self, name: &str, entries: &[(&str, Vec<u8>)]) -> PathBuf {
         let path = self.dir.path().join(name);
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -74,6 +78,7 @@ impl Sandbox {
         Core::new(Folders {
             books: self.books(),
             work: self.work(),
+            data: self.data(),
         })
     }
 

@@ -187,7 +187,7 @@ fn internal_paths_cannot_write_outside_the_work_area() {
     assert!(!outside.exists());
     assert_eq!(
         Sandbox::files_in(sandbox.dir.path()),
-        ["livros", "malicioso.cbz", "trabalho"]
+        ["dados", "livros", "malicioso.cbz", "trabalho"]
     );
     assert!(Sandbox::files_in(&sandbox.work()).is_empty());
 }

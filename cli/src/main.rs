@@ -16,9 +16,13 @@ fn main() -> ExitCode {
         eprintln!("Pasta Documentos não encontrada; informe a pasta de destino.");
         return ExitCode::from(2);
     };
+    // A linha de comando não continua sessões: os dados são só desta execução.
+    let temp = std::env::temp_dir().join("tanko-cli");
+    let data = temp.join(format!("dados-{}", std::process::id()));
     let core = Core::new(Folders {
         books,
-        work: std::env::temp_dir().join("tanko-cli"),
+        work: temp,
+        data: data.clone(),
     });
     let mut code = ExitCode::SUCCESS;
     let mut report = |event| match event {
@@ -29,7 +33,11 @@ fn main() -> ExitCode {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-        Event::Started { .. } | Event::Removed { .. } => {}
+        Event::NotSaved { .. }
+        | Event::SavedDataDamaged
+        | Event::Located { .. }
+        | Event::Started { .. }
+        | Event::Removed { .. } => {}
     };
     core.execute(
         Command::Add {
@@ -38,5 +46,6 @@ fn main() -> ExitCode {
         &mut report,
     );
     core.execute(Command::ConvertQueue, &mut report);
+    let _ = std::fs::remove_dir_all(data);
     code
 }

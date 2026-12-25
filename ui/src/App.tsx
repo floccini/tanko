@@ -1,13 +1,15 @@
 import { Button } from "@base-ui/react/button";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, type CoreCommand } from "./core";
+import { execute, showBook, type CoreCommand, type CoreEvent } from "./core";
+import { DoneBooks } from "./DoneBooks";
 import { texts } from "./i18n/pt-BR";
-import { queueReducer } from "./queue";
+import { queueReducer, type QueuedBook } from "./queue";
 
 const button =
   "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
@@ -18,15 +20,49 @@ export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
   const [converting, setConverting] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [summary, setSummary] = useState({ done: 0, failed: 0 });
   const [dragging, setDragging] = useState(false);
+  // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
+  const busy = useRef(false);
 
-  const send = useCallback(async (command: CoreCommand) => {
-    setBroken(null);
-    try {
-      await execute(command, dispatch);
-    } catch (error) {
-      setBroken(String(error));
-    }
+  const notice = useCallback((text: string) => {
+    setNotices((all) => (all.includes(text) ? all : [...all, text]));
+  }, []);
+
+  const send = useCallback(
+    async (command: CoreCommand, watch?: (event: CoreEvent) => void) => {
+      setBroken(null);
+      try {
+        await execute(command, (event) => {
+          if (event.type === "notSaved") notice(texts.notSaved);
+          if (event.type === "savedDataDamaged") notice(texts.damaged);
+          watch?.(event);
+          dispatch(event);
+        });
+      } catch (error) {
+        setBroken(String(error));
+      }
+    },
+    [notice],
+  );
+
+  useEffect(() => {
+    void send({ type: "restore" });
+  }, [send]);
+
+  useEffect(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      if (!busy.current) return;
+      const close = await ask(texts.closeQuestion, {
+        title: texts.closeTitle,
+        kind: "warning",
+        okLabel: texts.closeConfirm,
+        cancelLabel: texts.closeCancel,
+      });
+      if (!close) event.preventDefault();
+    });
+    return () => void unlisten.then((stop) => stop());
   }, []);
 
   const add = useCallback(
@@ -54,16 +90,43 @@ export function App() {
   }
 
   async function start() {
+    const run = { done: 0, failed: 0 };
+    busy.current = true;
     setConverting(true);
-    await send({ type: "convertQueue" });
+    setSummary(run);
+    await send({ type: "convertQueue" }, (event) => {
+      if (event.type === "completed") run.done += 1;
+      if (event.type === "failed") run.failed += 1;
+    });
+    busy.current = false;
     setConverting(false);
+    setSummary({ ...run });
   }
 
-  const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
-  const done = count("done");
-  const failed = count("failed");
-  // Os que falharam podem ser tentados de novo.
-  const pending = books.length - done;
+  async function locate({ id, title }: QueuedBook) {
+    const path = await open({
+      title: texts.locateTitle(title),
+      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+    });
+    if (path) await send({ type: "locate", id, source: path });
+  }
+
+  const row = (book: QueuedBook) => (
+    <BookRow
+      key={book.id}
+      book={book}
+      onRemove={() => void send({ type: "remove", id: book.id })}
+      onLocate={() => void locate(book)}
+      onShow={() => {
+        if (book.state.step !== "done") return;
+        showBook(book.state.book).catch(() => notice(texts.showFailed));
+      }}
+    />
+  );
+
+  // Os que falharam ficam na Fila e podem ser tentados de novo.
+  const pending = books.filter((b) => b.state.step !== "done");
+  const finished = books.filter((b) => b.state.step === "done");
 
   return (
     <main className="flex h-full flex-col gap-4 p-6">
@@ -72,7 +135,7 @@ export function App() {
           dragging ? "border-accent" : "border-line"
         }`}
       >
-        {books.length === 0 ? (
+        {pending.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto text-center">
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
@@ -84,23 +147,25 @@ export function App() {
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <h1 className="font-semibold">{texts.queue(books.length)}</h1>
+              <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
               <Button className={quiet} onClick={choose}>
                 {texts.chooseMore}
               </Button>
             </div>
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
-              {books.map((book) => (
-                <BookRow
-                  key={book.id}
-                  book={book}
-                  onRemove={() => void send({ type: "remove", id: book.id })}
-                />
-              ))}
+              {pending.map(row)}
             </ul>
           </>
         )}
       </section>
+
+      {finished.length > 0 && (
+        <div className="flex max-h-1/2 shrink-0 flex-col">
+          <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
+            {finished.map(row)}
+          </DoneBooks>
+        </div>
+      )}
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && (
@@ -108,12 +173,19 @@ export function App() {
             {texts.errors.unexpected()} {broken}
           </p>
         )}
-        {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
+        {notices.map((text) => (
+          <p key={text} className="text-danger">
+            {text}
+          </p>
+        ))}
+        {!converting && summary.done + summary.failed > 0 && (
+          <p>{texts.summary(summary.done, summary.failed)}</p>
+        )}
       </div>
 
       <footer className="flex items-center justify-between gap-4">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={pending === 0 || converting} onClick={start}>
+        <Button className={primary} disabled={pending.length === 0 || converting} onClick={start}>
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>

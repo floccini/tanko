@@ -2,6 +2,9 @@
 //!
 //! A interface pública são os [`Command`]s recebidos e os [`Event`]s emitidos.
 //! As pastas são informadas por quem usa o núcleo.
+//!
+//! A Fila e os Concluídos são gravados a cada mudança; [`Command::Restore`] os
+//! traz de volta.
 
 mod book;
 mod converter;
@@ -10,6 +13,7 @@ mod error;
 mod natural;
 mod queue;
 mod source;
+mod store;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -28,19 +32,29 @@ pub struct Folders {
     pub books: PathBuf,
     /// Área de trabalho, para arquivos intermediários.
     pub work: PathBuf,
+    /// Dados do app que ficam entre uma sessão e outra.
+    pub data: PathBuf,
 }
 
-/// Identifica um Livro na Fila enquanto o núcleo está aberto.
+/// Identifica um Livro na Fila ou nos Concluídos, também depois de reabrir.
 pub type BookId = u64;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Command {
+    /// Traz de volta a sessão anterior, um Livro por vez, e apaga as sobras de
+    /// uma conversão interrompida. Nada é convertido sozinho.
+    Restore,
     /// Põe cada Fonte na Fila como um Livro. As soltas juntas entram em ordem
     /// natural.
     Add { sources: Vec<PathBuf> },
-    /// Tira um Livro da Fila. Não vale para o que está sendo convertido.
+    /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
+    /// convertido. Nenhum arquivo é apagado.
     Remove { id: BookId },
+    /// Esvazia os Concluídos. Nenhum arquivo é apagado.
+    ClearDone,
+    /// Aponta a nova Fonte de um Livro cuja Fonte mudou de lugar.
+    Locate { id: BookId, source: PathBuf },
     /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
     /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
     ConvertQueue,
@@ -58,6 +72,12 @@ pub enum Event {
     Removed {
         id: BookId,
     },
+    /// A Fonte do Livro mudou; ele volta a esperar na Fila.
+    Located {
+        id: BookId,
+        source: PathBuf,
+        title: String,
+    },
     Started {
         id: BookId,
     },
@@ -74,6 +94,12 @@ pub enum Event {
         id: BookId,
         error: Error,
     },
+    /// Parte dos dados guardados estava estragada e não voltou.
+    SavedDataDamaged,
+    /// A mudança vale agora, mas não vai sobreviver ao fechamento.
+    NotSaved {
+        error: Error,
+    },
 }
 
 /// Os comandos podem chegar de várias threads: a Fila aceita mudanças enquanto
@@ -81,6 +107,7 @@ pub enum Event {
 pub struct Core {
     folders: Folders,
     queue: Mutex<queue::Queue>,
+    damaged: bool,
 }
 
 /// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
@@ -94,33 +121,102 @@ impl Drop for Run<'_> {
 
 impl Core {
     pub fn new(folders: Folders) -> Self {
+        let (entries, damaged) = store::load(&folders.data);
         Self {
             folders,
-            queue: Mutex::default(),
+            queue: Mutex::new(queue::Queue::restored(entries)),
+            damaged,
         }
     }
 
     /// Executa um comando. A falha de um Livro chega como [`Event::Failed`].
     pub fn execute(&self, command: Command, mut on_event: impl FnMut(Event)) {
         match command {
+            Command::Restore => self.restore(&mut on_event),
             Command::Add { mut sources } => {
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
                 for source in sources {
-                    let id = self.queue().add(&source);
-                    let title = book::title(&source);
-                    on_event(Event::Added { id, source, title });
+                    let (entry, saved) = self.change(|queue| queue.add(&source));
+                    on_event(Event::Added {
+                        id: entry.id,
+                        source: entry.source,
+                        title: entry.title,
+                    });
+                    report(saved, &mut on_event);
                 }
             }
             Command::Remove { id } => {
-                let removed = self.queue().remove(id);
+                let (removed, saved) = self.change(|queue| queue.remove(id));
                 if removed {
                     on_event(Event::Removed { id });
                 }
+                report(saved, &mut on_event);
+            }
+            Command::ClearDone => {
+                let (ids, saved) = self.change(queue::Queue::clear_done);
+                for id in ids {
+                    on_event(Event::Removed { id });
+                }
+                report(saved, &mut on_event);
+            }
+            Command::Locate { id, source } => {
+                let (located, saved) = self.change(|queue| queue.locate(id, &source));
+                match located {
+                    Some(queue::Located::Moved(entry)) => on_event(Event::Located {
+                        id,
+                        source: entry.source,
+                        title: entry.title,
+                    }),
+                    Some(queue::Located::Duplicate) => on_event(Event::Removed { id }),
+                    None => {}
+                }
+                report(saved, &mut on_event);
             }
             Command::ConvertQueue => self.convert_queue(&mut on_event),
         }
+    }
+
+    fn restore(&self, on_event: &mut dyn FnMut(Event)) {
+        let entries = {
+            let queue = self.queue();
+            // Durante uma conversão, o que está no disco não é sobra.
+            if !queue.running {
+                book::remove_leftovers(&self.folders);
+            }
+            queue.entries().to_vec()
+        };
+        if self.damaged {
+            on_event(Event::SavedDataDamaged);
+        }
+        for entry in entries {
+            let id = entry.id;
+            // A Fonte pode ter sumido, ou voltado, desde a última sessão.
+            let error = match entry.error {
+                _ if entry.book.is_none() && !entry.source.exists() => Some(Error::SourceNotFound),
+                Some(Error::SourceNotFound) => None,
+                error => error,
+            };
+            on_event(Event::Added {
+                id,
+                source: entry.source,
+                title: entry.title,
+            });
+            if let Some(book) = entry.book {
+                on_event(Event::Completed { id, book });
+            } else if let Some(error) = error {
+                on_event(Event::Failed { id, error });
+            }
+        }
+    }
+
+    /// Muda a Fila e grava, sem deixar outra mudança entrar no meio.
+    fn change<T>(&self, change: impl FnOnce(&mut queue::Queue) -> T) -> (T, Result<(), Error>) {
+        let mut queue = self.queue();
+        let result = change(&mut queue);
+        let saved = store::save(&self.folders.data, queue.entries());
+        (result, saved)
     }
 
     fn convert_queue(&self, on_event: &mut dyn FnMut(Event)) {
@@ -134,16 +230,17 @@ impl Core {
         };
         let _run = Run(self);
         for id in pending {
-            let Some(source) = self.queue().start(id) else {
+            let Some(entry) = self.queue().start(id) else {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, on_event);
-            self.queue().finish(id, result.is_ok());
+            let result = self.convert(id, &entry.source, on_event);
+            let ((), saved) = self.change(|queue| queue.finish(id, &result));
             on_event(match result {
                 Ok(book) => Event::Completed { id, book },
                 Err(error) => Event::Failed { id, error },
             });
+            report(saved, on_event);
         }
     }
 
@@ -172,5 +269,11 @@ impl Core {
     fn queue(&self) -> MutexGuard<'_, queue::Queue> {
         // A trava nunca cobre código que pode falhar no meio de uma mudança.
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn report(saved: Result<(), Error>, on_event: &mut dyn FnMut(Event)) {
+    if let Err(error) = saved {
+        on_event(Event::NotSaved { error });
     }
 }

@@ -1,4 +1,4 @@
-/** A Fila como a tela a vê: montada só com os eventos do núcleo. */
+/** A Fila e os Concluídos como a tela os vê: montada só com os eventos do núcleo. */
 import type { CoreError, CoreEvent } from "./core";
 
 export type BookState =
@@ -10,6 +10,8 @@ export type BookState =
 export type QueuedBook = { id: number; source: string; title: string; state: BookState };
 
 export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[] {
+  if (event.type === "savedDataDamaged" || event.type === "notSaved") return books;
+
   const update = (state: BookState) =>
     books.map((book) => (book.id === event.id ? { ...book, state } : book));
 
@@ -18,6 +20,12 @@ export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[
       if (books.some((book) => book.id === event.id)) return books;
       const { id, source, title } = event;
       return [...books, { id, source, title, state: { step: "waiting" } }];
+    }
+    case "located": {
+      const { id, source, title } = event;
+      return books.map((book) =>
+        book.id === id ? { id, source, title, state: { step: "waiting" } } : book,
+      );
     }
     case "removed":
       return books.filter((book) => book.id !== event.id);

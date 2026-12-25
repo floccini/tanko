@@ -15,6 +15,25 @@ use crate::{Error, Folders, converter::Converter, epub::EpubWriter, source::Cbz}
 
 const JPEG_QUALITY: u8 = 92;
 
+/// Fim do nome de um Livro ainda sendo copiado para o destino. É só nosso, para
+/// que a sobra de uma interrupção possa ser apagada sem risco.
+const PARTIAL: &str = ".tanko-tmp";
+
+/// Apaga o que uma conversão interrompida deixou pelo caminho.
+pub fn remove_leftovers(folders: &Folders) {
+    let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
+    for entry in entries(&folders.work) {
+        if entry.file_name().to_string_lossy().starts_with("job-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    for entry in entries(&folders.books) {
+        if entry.file_name().to_string_lossy().ends_with(PARTIAL) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
 struct WorkDir(PathBuf);
 
@@ -90,7 +109,7 @@ fn free_path(dir: &Path, title: &str, extension: &str) -> PathBuf {
 /// Grava como temporário na própria pasta de destino e renomeia só no fim.
 fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<PathBuf, Error> {
     fs::create_dir_all(dir).map_err(Error::write)?;
-    let partial = dir.join(format!("{title}.{extension}.tmp"));
+    let partial = dir.join(format!("{title}.{extension}{PARTIAL}"));
     let path = free_path(dir, title, extension);
     let result = fs::copy(built, &partial).and_then(|_| fs::rename(&partial, &path));
     if let Err(error) = result {

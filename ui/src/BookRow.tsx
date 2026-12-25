@@ -19,8 +19,21 @@ function errorText(error: CoreError) {
   return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
 }
 
-export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => void }) {
+const action =
+  "cursor-pointer rounded-md border border-line px-3 py-1 text-sm font-medium text-ink hover:border-muted";
+
+type Props = {
+  book: QueuedBook;
+  onRemove: () => void;
+  onLocate: () => void;
+  onShow: () => void;
+};
+
+export function BookRow({ book, onRemove, onLocate, onShow }: Props) {
   const { state } = book;
+  const missing = state.step === "failed" && state.error.kind === "sourceNotFound";
+  const removeLabel =
+    state.step === "done" ? texts.clear(book.title) : texts.remove(book.title);
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
@@ -29,7 +42,9 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
         <p className="font-semibold break-all select-text" title={book.source}>
           {book.title}
         </p>
-        <p className="text-sm text-muted">{texts.states[state.step]}</p>
+        <p className="text-sm text-muted">
+          {missing ? texts.sourceMissing : texts.states[state.step]}
+        </p>
         {state.step === "converting" && (
           <Progress.Root
             aria-label={texts.progressLabel(book.title)}
@@ -42,9 +57,27 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
           </Progress.Root>
         )}
         {state.step === "done" && (
-          <p className="text-sm break-all text-muted select-text">{state.book}</p>
+          <>
+            <p className="text-sm break-all text-muted select-text">{state.book}</p>
+            <Button className={`${action} mt-2`} onClick={onShow}>
+              {texts.showBook}
+            </Button>
+          </>
         )}
-        {state.step === "failed" && (
+        {missing && (
+          <>
+            <p className="text-sm break-all text-muted select-text">{book.source}</p>
+            <div className="mt-2 flex gap-2">
+              <Button className={action} onClick={onLocate}>
+                {texts.locate}
+              </Button>
+              <Button className={action} onClick={onRemove}>
+                {texts.removeMissing}
+              </Button>
+            </div>
+          </>
+        )}
+        {state.step === "failed" && !missing && (
           <div className="mt-1 text-sm text-danger">
             <p className="font-medium break-words">{errorText(state.error)}</p>
             {"detail" in state.error && (
@@ -59,8 +92,8 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
       {state.step !== "converting" && (
         <Button
           className="size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink"
-          aria-label={texts.remove(book.title)}
-          title={texts.remove(book.title)}
+          aria-label={removeLabel}
+          title={removeLabel}
           onClick={onRemove}
         >
           <X aria-hidden className="mx-auto size-4" />

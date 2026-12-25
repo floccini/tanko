@@ -5,14 +5,16 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { BookOpen, Check, Minus, Trash2 } from "lucide-react";
+import { BookOpen, Check, Minus, Trash2, Usb } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AdvancedOptions, type Choices } from "./AdvancedOptions";
 import { BookRow } from "./BookRow";
+import { useCable } from "./cable";
 import { ConflictDialog } from "./ConflictDialog";
 import {
   execute,
+  goesByCable,
   type Adjustments,
   showBook,
   type Choice,
@@ -49,6 +51,7 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
   const running = useRef(0);
+  const copying = useRef(false);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
   // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
   const [saving, setSaving] = useState(false);
@@ -57,7 +60,10 @@ export function App() {
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
   const [choices, setChoices] = useState<Choices | null>(null);
-  const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
+  const [conflict, setConflict] = useState<{ id: number; book: string; device: boolean } | null>(
+    null,
+  );
+  const cable = useCable();
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const [editing, setEditing] = useState<number | null>(null);
@@ -87,7 +93,15 @@ export function App() {
           notice(texts.damaged);
           break;
         case "conflict":
-          setConflict(event);
+        case "deviceConflict":
+          setConflict({ ...event, device: event.type === "deviceConflict" });
+          break;
+        case "sending":
+        case "sent":
+        case "sendSkipped":
+        case "sendFailed":
+        case "sendFinished":
+          cable.receive(event);
           break;
         case "settings":
           setChosenFormat(event.settings.format);
@@ -109,12 +123,13 @@ export function App() {
         case "thumbnail":
         case "previewFailed":
         case "epubEstimate":
+        case "kindle":
           break;
         default:
           dispatch(event);
       }
     },
-    [notice],
+    [notice, cable.receive],
   );
 
   const send = useCallback(
@@ -138,12 +153,13 @@ export function App() {
 
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
-      if (running.current === 0) return;
-      const close = await ask(texts.closeQuestion, {
+      if (running.current === 0 && !copying.current) return;
+      const question = copying.current ? texts.cable.closeQuestion : texts.closeQuestion;
+      const close = await ask(question, {
         title: texts.closeTitle,
         kind: "warning",
         okLabel: texts.closeConfirm,
-        cancelLabel: texts.closeCancel,
+        cancelLabel: copying.current ? texts.cable.closeCancel : texts.closeCancel,
       });
       if (!close) event.preventDefault();
     });
@@ -247,6 +263,14 @@ export function App() {
     setRuns((n) => n - 1);
   }
 
+  async function sendByCable(ids: number[]) {
+    copying.current = true;
+    cable.start(ids);
+    await send({ type: "sendByCable", ids });
+    copying.current = false;
+    cable.end();
+  }
+
   // Abre os dados da Junção, para conferir o título sugerido e a ordem.
   function join(ids: number[]) {
     setSelection([]);
@@ -318,6 +342,8 @@ export function App() {
         format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
       }
       onLocate={(folder) => void locate(book, folder)}
+      cable={cable.states[book.id]}
+      onSend={cable.connected && !cable.sending ? () => void sendByCable([book.id]) : undefined}
       onShow={() => {
         if (book.state.step !== "done") return;
         showBook(book.state.book).catch(() => notice(texts.showFailed));
@@ -329,6 +355,9 @@ export function App() {
   const pending = books.filter((b) => b.state.step !== "done");
   // O que acabou de ficar pronto vem primeiro.
   const finished = books.filter((b) => b.state.step === "done").reverse();
+  const sendable = finished.filter(
+    (b) => b.state.step === "done" && goesByCable(b.state.book),
+  );
   // Com um Livro só não há o que juntar. Os que sumiram ou estão sendo
   // convertidos ficam de fora.
   const candidates = pending.filter(
@@ -425,6 +454,12 @@ export function App() {
                     else localStorage.setItem(doneCollapsed, "1");
                   }}
                   onClear={() => void send({ type: "clearDone" })}
+                  onSendAll={
+                    cable.connected && sendable.length > 0
+                      ? () => void sendByCable(sendable.map((b) => b.id))
+                      : undefined
+                  }
+                  sending={cable.sending}
                 >
                   {finished.map(row)}
                 </DoneBooks>
@@ -441,6 +476,16 @@ export function App() {
             {text}
           </p>
         ))}
+        {cable.connected && (
+          <p className="flex items-center gap-1.5 text-muted">
+            <Usb aria-hidden className="size-4 shrink-0" />
+            {cable.sending
+              ? texts.cable.sending
+              : cable.finished !== null
+                ? texts.cable.safe(cable.finished)
+                : texts.cable.connected}
+          </p>
+        )}
         {!converting && summary.done + summary.failed + summary.skipped > 0 && (
           <p>{texts.summary(summary.done, summary.failed, summary.skipped)}</p>
         )}
@@ -570,7 +615,14 @@ export function App() {
           />
         </ErrorBoundary>
       )}
-      {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
+      {conflict && (
+        <ConflictDialog
+          key={conflict.id}
+          book={conflict.book}
+          title={conflict.device ? texts.cable.conflictTitle : texts.conflict.title}
+          onChoose={resolve}
+        />
+      )}
     </main>
   );
 }

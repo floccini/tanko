@@ -11,6 +11,16 @@ pub trait Converter {
     fn convert(&self, epub: &Path, output: &Path, kf8_only: bool) -> Result<(), Error>;
 }
 
+/// A miniatura da Capa de um MOBI ou AZW3 e o nome com que o Kindle a procura.
+/// `None` se o Livro não traz uma, como os gerados antes da versão 0.2.
+pub fn thumbnail(book: &Path) -> Option<(String, Vec<u8>)> {
+    let found =
+        std::panic::catch_unwind(|| kindling::mobi_rewrite::extract_device_thumbnail(book).ok())
+            .ok()??;
+    let name = format!("thumbnail_{}_{}_portrait.jpg", found.asin, found.cde_type);
+    Some((name, found.image))
+}
+
 pub struct KindlingMobi;
 
 impl Converter for KindlingMobi {
@@ -48,13 +58,18 @@ fn build(epub: &Path, output: &Path, kf8_only: bool) -> Result<(), String> {
     // Extrai ao lado do EPUB, que já está na área de trabalho deste Livro.
     let (dir, opf) = kindling::epub::extract_epub(epub).map_err(|e| e.to_string())?;
     let built = kindling::mobi::build_mobi(
-        &opf, output, false, // no_compress
+        &opf,
+        output,
+        false, // no_compress
         false, // headwords_only
         None,  // srcs_data: não embute o EPUB, que duplicaria as imagens
         false, // include_cmet
         false, // no_hd_images: guarda o original quando passa de 128 KB
         false, // creator_tag
-        kf8_only, None,  // doc_type
+        kf8_only,
+        // Com o tipo vai um identificador, que dá nome à miniatura da Capa.
+        // "PDOC" (documento pessoal) não é procurado na loja nem apagado por ela.
+        Some("PDOC"),
         false, // kindle_limits
         true,  // self_check
         false, // kindlegen_parity

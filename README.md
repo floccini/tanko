@@ -7,6 +7,8 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
 > limpar um Concluído não apaga o arquivo.
+> Com um Kindle que aparece como unidade USB (como o Paperwhite 2018) ligado por cabo, um botão nos
+> Concluídos copia os MOBI e AZW3 para ele, com a Capa. No macOS o envio pode não funcionar.
 > Título, série, volume, autor e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte, como
 > em `[Autor] Título`) e podem ser corrigidos na Fila. A Capa é a do volume (a do primeiro, em um
 > capítulo avulso), e dá para trocá-la por uma imagem da Fonte ou por um arquivo seu. Para achar a

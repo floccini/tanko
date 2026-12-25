@@ -63,6 +63,25 @@ export const texts = {
     help: "Envia só o nome da série ao AniList e ao MangaDex, de onde vêm os dados e as capas.",
   },
   searchingCover: "Procurando a capa…",
+  cable: {
+    connected: "Kindle ligado por cabo.",
+    send: "Enviar para o Kindle",
+    sendAll: "Enviar todos para o Kindle",
+    sending: "Enviando. Não desconecte o Kindle.",
+    safe: (sent: number) =>
+      sent === 0
+        ? "Nada foi enviado. Já pode desconectar o Kindle."
+        : `${sent === 1 ? "1 Livro enviado" : `${sent} Livros enviados`}. Já pode desconectar o Kindle.`,
+    queued: "Esperando para ir ao Kindle",
+    sent: "Está no Kindle",
+    sentWithoutThumbnail: "Está no Kindle, sem a miniatura da Capa. Converter de novo resolve.",
+    skipped: "Pulado: já estava no Kindle",
+    progressLabel: (title: string) => `Envio de “${title}” para o Kindle`,
+    conflictTitle: "Este Livro já está no Kindle",
+    closeQuestion:
+      "Há um envio para o Kindle em andamento. Se fechar agora, o Livro não chega ao Kindle.",
+    closeCancel: "Continuar enviando",
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
@@ -197,6 +216,12 @@ export const texts = {
     write: () => "Não consegui gravar o arquivo.",
     converter: () => "O conversor falhou ao gerar o Livro.",
     unknownProfile: () => "Este Perfil não existe mais. Escolha outro.",
+    noKindle: () => "Não há Kindle ligado. Conecte o cabo e tente de novo.",
+    deviceDisconnected: () =>
+      "O Kindle foi desconectado e o Livro não foi enviado. Ligue o cabo e envie de novo.",
+    deviceFull: () => "O Livro não cabe no Kindle. Libere espaço nele e envie de novo.",
+    bookNotFound: () =>
+      "Não achei o arquivo do Livro. Ele pode ter sido movido ou apagado.",
     unexpected: () => "Algo deu errado na conversão.",
   },
   detail: "Detalhe técnico",

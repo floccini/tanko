@@ -256,6 +256,7 @@ fn decode(data: &[u8]) -> Option<String> {
 
 /// `[Autor] Obra` diz o autor; o resto é lido como um nome sem ele.
 fn from_name(stem: &str) -> Details {
+    let stem = without_site(stem);
     let tagged = stem
         .strip_prefix('[')
         .and_then(|rest| rest.split_once(']'))
@@ -269,6 +270,29 @@ fn from_name(stem: &str) -> Details {
             ..without_author(rest)
         },
         None => without_author(stem),
+    }
+}
+
+/// Os finais que fazem de um começo como "Site.info_" o endereço de um site.
+const SITE_ENDINGS: [&str; 4] = ["com", "info", "net", "org"];
+
+/// Tira o site que assina o arquivo no começo do nome.
+fn without_site(stem: &str) -> &str {
+    let Some((site, rest)) = stem.split_once([' ', '_']) else {
+        return stem;
+    };
+    let rest = rest.trim_start_matches([' ', '_', '-']);
+    let mut labels = site.rsplit('.');
+    let ending = labels.next().unwrap_or_default().to_lowercase();
+    let is_site = SITE_ENDINGS.contains(&ending.as_str())
+        && site.contains('.')
+        && labels.all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    if is_site && !rest.is_empty() {
+        rest
+    } else {
+        stem
     }
 }
 

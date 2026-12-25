@@ -85,6 +85,21 @@ fn the_name_of_the_source_gives_title_series_and_volume() {
             Some(1),
             "One Piece v01",
         ),
+        // O site que assina o arquivo sai do nome.
+        (
+            "Site-Zip.info_Obra Longa v02",
+            "Obra Longa",
+            "Obra Longa",
+            Some(2),
+            "Obra Longa v02",
+        ),
+        (
+            "www.site.com - Obra Longa vol 01-06",
+            "Obra Longa vol 01-06",
+            "",
+            None,
+            "Obra Longa vol 01-06",
+        ),
         (
             "One_Piece_v12",
             "One Piece",

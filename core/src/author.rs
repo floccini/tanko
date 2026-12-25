@@ -112,7 +112,7 @@ pub(crate) fn search_name(details: &Details) -> Option<String> {
     (name.chars().filter(|c| c.is_alphabetic()).count() >= 2).then_some(name)
 }
 
-/// "Obra - Capítulo 5 (RAW)" e "Obra 097" são "Obra".
+/// "Obra - Capítulo 5 (RAW)", "Obra 097" e "Obra vol 01-06" são "Obra".
 fn without_chapter(title: &str) -> String {
     let mut depth = 0usize;
     let plain: String = title
@@ -132,6 +132,9 @@ fn without_chapter(title: &str) -> String {
     let words: Vec<&str> = plain.split([' ', '_']).filter(|w| !w.is_empty()).collect();
     let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
     let marked = (1..words.len()).find(|&i| {
+        if volume_range(&words[i..]) {
+            return true;
+        }
         let word = words[i].to_lowercase();
         let mark = word.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
         (CHAPTER_MARKS.contains(&mark)
@@ -158,12 +161,35 @@ fn without_chapter(title: &str) -> String {
         .to_string()
 }
 
+/// Se as palavras começam com vários volumes, como "vol 01-06" ou "v01~v06".
+fn volume_range(words: &[&str]) -> bool {
+    let word = words[0].to_lowercase();
+    let Some(rest) = [
+        "volumes", "volume", "vols.", "vols", "vol.", "vol", "v.", "v",
+    ]
+    .iter()
+    .find_map(|mark| word.strip_prefix(mark)) else {
+        return false;
+    };
+    let range = if rest.is_empty() {
+        words.get(1).copied().unwrap_or_default()
+    } else {
+        rest
+    };
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    range
+        .split_once(['-', '~', '–'])
+        .is_some_and(|(first, last)| number(first) && number(last.trim_start_matches(['v', 'V'])))
+}
+
 /// Uma obra reconhecida pelo nome.
 #[derive(Clone)]
 pub(crate) struct Work {
     /// O número dela no AniList.
     pub id: Option<u64>,
     pub author: String,
+    /// Os títulos dela em inglês, romanizado e original.
+    pub titles: Vec<String>,
 }
 
 /// `Ok(None)` quando não há certeza; `Err` quando o serviço não respondeu.
@@ -206,7 +232,12 @@ fn work_of(answer: &Value, name: &str) -> Option<Work> {
     let mut works: Vec<(u64, Work)> = found
         .into_iter()
         .filter_map(|media| {
+            let titles = ["english", "romaji", "native"]
+                .iter()
+                .filter_map(|&kind| media["title"][kind].as_str().map(str::to_string))
+                .collect();
             let work = Work {
+                titles,
                 id: media["id"].as_u64(),
                 author: credited(media)?,
             };

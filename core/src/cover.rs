@@ -67,29 +67,28 @@ pub(crate) fn sweep(data: &Path, entries: &[Entry]) {
 }
 
 /// A capa do volume (sem ele, do primeiro) na obra do MangaDex que é a mesma do
-/// AniList, de preferência a japonesa. Uma obra sem volumes numerados, como um
+/// AniList, de preferência a japonesa. A obra é procurada por um título de cada
+/// vez, porque o MangaDex nem sempre a acha por todos. Uma obra sem volumes numerados, como um
 /// one-shot, tem uma capa só. `Ok(None)` se não houver; `Err` se o serviço não
 /// respondeu.
 pub(crate) fn find(
     web: &dyn Web,
-    title: &str,
+    titles: &[&str],
     anilist: u64,
     volume: Option<u32>,
 ) -> Result<Option<Vec<u8>>, String> {
-    let query: String = title
-        .bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
-            _ => format!("%{byte:02X}"),
-        })
-        .collect();
-    let works = get_json(web, &format!("{API}/manga?limit=100&title={query}"))?;
     let anilist = anilist.to_string();
-    let Some(work) = items(&works)
-        .iter()
-        .find(|work| work["attributes"]["links"]["al"] == anilist.as_str())
-        .and_then(|work| work["id"].as_str())
-    else {
+    let mut work = None;
+    for (i, title) in titles.iter().enumerate() {
+        if titles[..i].contains(title) {
+            continue;
+        }
+        work = search(web, title, &anilist)?;
+        if work.is_some() {
+            break;
+        }
+    }
+    let Some(work) = work else {
         return Ok(None);
     };
     let wanted = volume.unwrap_or(1);
@@ -136,6 +135,23 @@ pub(crate) fn find(
         return Ok(None);
     };
     web.get(&format!("{UPLOADS}/{work}/{file}")).map(Some)
+}
+
+/// O número no MangaDex da obra do AniList, se a busca pelo título a trouxer.
+fn search(web: &dyn Web, title: &str, anilist: &str) -> Result<Option<String>, String> {
+    let query: String = title
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    let works = get_json(web, &format!("{API}/manga?limit=100&title={query}"))?;
+    Ok(items(&works)
+        .iter()
+        .find(|work| work["attributes"]["links"]["al"] == anilist)
+        .and_then(|work| work["id"].as_str())
+        .map(str::to_string))
 }
 
 fn get_json(web: &dyn Web, url: &str) -> Result<Value, String> {

@@ -1,7 +1,7 @@
 //! De uma Fonte a um Livro gravado.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::BufWriter,
@@ -162,6 +162,8 @@ pub struct Book<'a> {
     pub details: &'a Details,
     /// A chave da imagem escolhida para a Capa; `None` é a primeira.
     pub cover: Option<&'a str>,
+    /// As chaves das imagens marcadas com "Não dividir".
+    pub whole: &'a BTreeSet<String>,
     /// A imagem de fora da Fonte que vale como Capa. Se não abrir, vale a da
     /// Fonte.
     pub external_cover: Option<&'a Path>,
@@ -286,9 +288,29 @@ impl Treatment {
         }
     }
 
-    /// As Páginas de uma imagem da Fonte, na ordem de leitura.
-    pub fn pages(&self, name: &str, data: Vec<u8>) -> Result<Vec<page::Page>, Error> {
-        self.render(name, data, page::Shows::Pages(self.double_pages))
+    /// As Páginas de uma imagem da Fonte, na ordem de leitura. Com
+    /// `keep_whole`, a Página dupla sai inteira e girada.
+    pub fn pages(
+        &self,
+        name: &str,
+        data: Vec<u8>,
+        keep_whole: bool,
+    ) -> Result<Vec<page::Page>, Error> {
+        let double_pages = if keep_whole {
+            DoublePages::Rotate
+        } else {
+            self.double_pages
+        };
+        self.render(name, data, page::Shows::Pages(double_pages))
+    }
+
+    /// Se a imagem é tratada como Página dupla e há o que mudar com "Não
+    /// dividir": o Perfil "Original" não altera as imagens, e girando todas as
+    /// Páginas duplas ela já sai inteira.
+    pub fn may_keep_whole(&self, data: &[u8]) -> bool {
+        self.profile.screen.is_some()
+            && self.double_pages != DoublePages::Rotate
+            && page::is_landscape(data)
     }
 
     fn render(
@@ -416,7 +438,9 @@ pub fn make(
     let (mut images, mut blocks) = (Vec::new(), Vec::new());
     let mut spooled = 0;
     for page in 0..pages.len() {
-        let chosen = book.cover == Some(pages.key(page).0.as_str());
+        let key = pages.key(page).0;
+        let chosen = book.cover == Some(key.as_str());
+        let keep_whole = book.whole.contains(&key);
         let mut cover = None;
         match pages.read(page).and_then(|(name, data)| {
             if chosen || first_cover.is_none() {
@@ -431,7 +455,7 @@ pub fn make(
                     .ok()
                     .and_then(|views| views.into_iter().next());
             }
-            treatment.pages(&name, data)
+            treatment.pages(&name, data, keep_whole)
         }) {
             Ok(views) => {
                 if chosen {

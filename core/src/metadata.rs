@@ -112,6 +112,35 @@ impl Details {
     }
 }
 
+/// O que um PDF diz de si. Muitos programas gravam ali o nome do arquivo de
+/// origem ou o usuário do computador, que não servem.
+pub(crate) fn from_file(title: &str, author: &str) -> Details {
+    let (title, author) = (clean(title), clean(author));
+    let lower = title.to_lowercase();
+    let is_file_name = [
+        ".pdf", ".doc", ".docx", ".indd", ".cbz", ".zip", ".jpg", ".tif",
+    ]
+    .iter()
+    .any(|end| lower.ends_with(end));
+    let junk = is_file_name
+        || matches!(lower.as_str(), "untitled" | "sem título")
+        || lower.starts_with("microsoft word");
+    let named = if junk {
+        Details::default()
+    } else {
+        without_author(&title)
+    };
+    let nobody = ["unknown", "user", "admin", "administrator", "desconhecido"];
+    Details {
+        author: if nobody.contains(&author.to_lowercase().as_str()) {
+            String::new()
+        } else {
+            author
+        },
+        ..named
+    }
+}
+
 /// Se o autor veio de `[Autor]` no nome da Fonte, que é só um palpite: quem
 /// distribui o arquivo também assina assim.
 pub(crate) fn author_from_name(details: &Details, source: &Source) -> bool {

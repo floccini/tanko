@@ -27,6 +27,7 @@ tempfile = "3"
 unrar = "0.5.8"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
+hayro-syntax = "=0.10.0"
 
 [dev-dependencies]
 # O Kindle MTP dos testes é uma pasta.

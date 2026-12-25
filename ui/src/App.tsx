@@ -233,7 +233,7 @@ export function App() {
   }, [add]);
 
   const fileFilters = [
-    { name: texts.dialogFilter, extensions: ["cbz", "zip", "epub", "cbr", "rar", "cb7", "7z", "jpg", "jpeg", "png", "webp"] },
+    { name: texts.dialogFilter, extensions: ["cbz", "zip", "epub", "cbr", "rar", "cb7", "7z", "pdf", "jpg", "jpeg", "png", "webp"] },
   ];
 
   useEffect(() => {

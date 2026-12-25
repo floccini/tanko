@@ -14,7 +14,7 @@ pub enum Error {
     PasswordProtected,
     /// Protegido por DRM, que o app não remove.
     DrmProtected,
-    /// Um EPUB com uma página que não é só uma imagem.
+    /// Um EPUB ou PDF com uma página que não é só uma imagem.
     PageNotImage {
         /// Qual é: a posição na ordem de leitura e o arquivo interno.
         page: String,

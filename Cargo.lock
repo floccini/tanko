@@ -2386,8 +2386,6 @@ dependencies = [
 [[package]]
 name = "kindling-mobi"
 version = "0.46.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a2d7eb635c8461a09fa40957d256ab6fc1bb94d136c15a87338c12532a2195a"
 dependencies = [
  "anyhow",
  "clap",

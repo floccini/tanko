@@ -2,6 +2,7 @@
 resolver = "3"
 members = ["core", "cli", "src-tauri"]
 default-members = ["core", "cli"]
+exclude = ["vendor/kindling-mobi"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,3 +13,7 @@ publish = false
 # Sem isto, redimensionar imagens nos testes leva muito tempo.
 [profile.dev.package.image]
 opt-level = 3
+
+# Cópia alterada, para o índice do Kindle listar só os Capítulos (ver TANKO.md nela).
+[patch.crates-io]
+kindling-mobi = { path = "vendor/kindling-mobi" }

@@ -116,6 +116,7 @@ export const texts = {
     name: "Título",
     series: "Série",
     volume: "Volume",
+    author: "Autor",
     help: "No Kindle, o nome do Livro junta série, volume e título.",
     cover: "Capa",
     image: (position: number, name: string) => `Imagem ${position}: ${name}`,

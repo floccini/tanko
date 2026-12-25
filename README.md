@@ -7,8 +7,8 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
 > limpar um Concluído não apaga o arquivo.
-> Título, série, volume e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte) e podem ser
-> corrigidos na Fila.
+> Título, série, volume, autor e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte, como
+> em `[Autor] Título`) e podem ser corrigidos na Fila. Sem autor, o Livro sai assinado "Tankō".
 > Dois ou mais Livros da Fila podem ser juntados em um só, com cada Fonte como Capítulo; a ordem pode
 > ser mudada, e a Junção desfeita antes de converter.
 > O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).

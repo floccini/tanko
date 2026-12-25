@@ -38,7 +38,7 @@ export type Settings = {
   destination: string | null;
 };
 
-export type Details = { title: string; series: string; volume: number | null };
+export type Details = { title: string; series: string; volume: number | null; author: string };
 
 export type Info = Details & {
   /** O nome com que o Livro aparece no Kindle. */

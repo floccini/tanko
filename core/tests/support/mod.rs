@@ -281,6 +281,7 @@ fn trim(mut record: &[u8], flags: usize) -> &[u8] {
 /// O que se lê de um Livro: metadados e as imagens na ordem de leitura.
 pub struct Book {
     pub title: String,
+    pub author: String,
     pub fixed_layout: bool,
     pub page_progression: String,
     pub cover: Vec<u8>,
@@ -346,6 +347,7 @@ fn read_kindle(path: &Path, kf8_only: bool) -> Book {
             let (at, len) = (be32(kf8, 84), be32(kf8, 88));
             String::from_utf8(kf8[at..at + len].to_vec()).unwrap()
         },
+        author: string(100),
         fixed_layout: string(122) == "true",
         page_progression: string(527),
         cover: without_density(records[first_image + be32(exth(kf8, 201).unwrap(), 0)]),
@@ -408,6 +410,7 @@ pub fn read_epub(path: &Path) -> Book {
     };
     Book {
         title: between("<dc:title>", "</dc:title>").replace("&amp;", "&"),
+        author: between("<dc:creator>", "</dc:creator>").replace("&amp;", "&"),
         fixed_layout: between("\"rendition:layout\">", "<") == "pre-paginated",
         page_progression: attributes(&opf, "page-progression-direction")[0].into(),
         cover,

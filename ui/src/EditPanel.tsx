@@ -31,6 +31,7 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
   const [title, setTitle] = useState(book.title);
   const [series, setSeries] = useState(book.series);
   const [volume, setVolume] = useState(book.volume?.toString() ?? "");
+  const [author, setAuthor] = useState(book.author);
   const [cover, setCover] = useState(book.cover);
   // `null` é uma Fonte que não pôde ser lida.
   const [images, setImages] = useState<ImageRef[] | null>();
@@ -48,9 +49,12 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
 
   function save(event: React.FormEvent) {
     event.preventDefault();
-    const details = { title, series, volume: volume === "" ? null : Number(volume) };
+    const details = { title, series, volume: volume === "" ? null : Number(volume), author };
     const changed =
-      title !== book.title || series !== book.series || details.volume !== book.volume;
+      title !== book.title ||
+      series !== book.series ||
+      details.volume !== book.volume ||
+      author !== book.author;
     const reordered = parts.some((part, index) => part.id !== book.parts[index]?.id);
     onSave(
       changed ? details : null,
@@ -123,6 +127,17 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
                 </div>
               </div>
               <p className="text-sm text-muted">{texts.edit.help}</p>
+              <Field label={texts.edit.author}>
+                {(id) => (
+                  <input
+                    id={id}
+                    className={input}
+                    value={author}
+                    placeholder="Tankō"
+                    onChange={(event) => setAuthor(event.target.value)}
+                  />
+                )}
+              </Field>
               {parts.length > 0 && <PartList parts={parts} onChange={setParts} />}
               <span id={coverLabel} className="text-sm font-medium">
                 {texts.edit.cover}

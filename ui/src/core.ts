@@ -107,14 +107,16 @@ export type BookEvent =
       type: "completed";
       id: number;
       book: string;
+      /** Os arquivos quando o Livro saiu em Partes; `book` é o primeiro. */
+      bookParts: string[];
       sendToKindle: SendToKindle;
       missing: string[];
     }
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 
-/** O tamanho previsto do EPUB, e como se compara ao limite do Send to Kindle. */
-export type Estimate = { bytes: number; verdict: "fits" | "close" | "tooLarge" };
+/** O tamanho previsto do EPUB, e em quantas Partes ele deve sair. */
+export type Estimate = { bytes: number; parts: number; unsure: boolean };
 
 /** As respostas sobre as imagens de uma Fonte, que não mudam a Fila. */
 type PreviewEvent =

@@ -187,6 +187,9 @@ export function BookRow({
             {state.book}
           </p>
         )}
+        {state.step === "done" && state.bookParts.length > 1 && (
+          <p className="text-sm text-muted">{texts.bookParts(state.bookParts.length)}</p>
+        )}
         {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && <DoneActions verdict={state.sendToKindle} onShow={onShow} />}
         {joined && state.step !== "done" && state.step !== "converting" && (

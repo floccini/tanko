@@ -100,6 +100,7 @@ fn converting_anyway_leaves_the_corrupt_images_out_and_says_so() {
         [&Event::Completed {
             id: 1,
             book: path.clone(),
+            book_parts: Vec::new(),
             missing: names(),
             send_to_kindle: None
         }]

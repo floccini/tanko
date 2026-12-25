@@ -66,17 +66,25 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, [add]);
 
-  async function choose() {
+  // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
+  async function chooseFiles() {
     const paths = await open({
-      title: texts.dialogTitle,
+      title: texts.filesDialogTitle,
       multiple: true,
-      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+      filters: [
+        { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
+      ],
     });
     if (paths) add(paths);
   }
 
   async function chooseFolder() {
-    const folder = await open({ title: texts.folderDialogTitle, directory: true });
+    const path = await open({ title: texts.folderDialogTitle, directory: true });
+    if (path) add([path]);
+  }
+
+  async function chooseDestination() {
+    const folder = await open({ title: texts.destinationDialogTitle, directory: true });
     if (folder) await send({ type: "setDestination", folder });
   }
 
@@ -111,17 +119,27 @@ export function App() {
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
             <p className="text-sm text-muted">{texts.dropHint}</p>
-            <Button className={quiet} onClick={choose}>
-              {texts.choose}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button className={quiet} onClick={chooseFiles}>
+                {texts.chooseFiles}
+              </Button>
+              <Button className={quiet} onClick={chooseFolder}>
+                {texts.chooseFolder}
+              </Button>
+            </div>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="font-semibold">{texts.queue(books.length)}</h1>
-              <Button className={quiet} onClick={choose}>
-                {texts.chooseMore}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button className={quiet} onClick={chooseFiles}>
+                  {texts.addFiles}
+                </Button>
+                <Button className={quiet} onClick={chooseFolder}>
+                  {texts.addFolder}
+                </Button>
+              </div>
             </div>
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
               {books.map((book) => (
@@ -160,7 +178,7 @@ export function App() {
                 {texts.defaultFolder}
               </Button>
             )}
-            <Button className={quiet} disabled={converting} onClick={chooseFolder}>
+            <Button className={quiet} disabled={converting} onClick={chooseDestination}>
               {texts.changeFolder}
             </Button>
           </div>

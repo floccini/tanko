@@ -395,7 +395,7 @@ fn every_kind_of_source_says_why_it_was_refused() {
     assert_eq!(why(&empty_zip), Error::NoImages);
     assert_eq!(why(&zero_bytes), Error::NoImages);
     assert_eq!(why(&locked), Error::PasswordProtected);
-    assert_eq!(why(&rar), Error::UnsupportedSource);
+    assert_eq!(why(&rar), Error::RarArchive);
     // Sozinho, até o lixo do sistema é recusado com explicação.
     assert_eq!(why(&text), Error::UnsupportedSource);
     assert_eq!(

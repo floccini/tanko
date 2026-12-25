@@ -22,6 +22,7 @@ mod profile;
 mod queue;
 mod reading;
 mod settings;
+mod sevenz;
 mod source;
 mod store;
 

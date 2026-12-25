@@ -3,14 +3,14 @@
 
 use std::{
     fs::{self, File},
-    io::{self, BufReader, Read},
+    io::{self, BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
-use crate::{BookId, Details, Error, natural};
+use crate::{BookId, Details, Error, natural, sevenz::SevenZ};
 
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
@@ -19,7 +19,7 @@ const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
-    /// Um CBZ, um ZIP, uma pasta ou uma imagem.
+    /// Um CBZ, um ZIP, um 7z, uma pasta ou uma imagem.
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
@@ -77,7 +77,7 @@ impl Source {
         if sources.is_empty() { junk } else { sources }
     }
 
-    /// Uma pasta com CBZ ou ZIP em qualquer nível guarda vários Livros: devolve
+    /// Uma pasta com CBZ, ZIP ou 7z em qualquer nível guarda vários Livros: devolve
     /// uma Fonte para cada arquivo, uma para cada subpasta só de imagens e uma
     /// para as imagens soltas ao lado dos arquivos, em ordem natural. Qualquer
     /// outra Fonte volta como é.
@@ -159,6 +159,16 @@ fn kind(name: &str) -> Kind {
     }
 }
 
+/// Se o nome é de um pacote de imagens. RAR e CBR entram para serem recusados
+/// com a explicação certa.
+fn is_archive(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str());
+    matches!(
+        extension.map(str::to_ascii_lowercase).as_deref(),
+        Some("cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar")
+    )
+}
+
 /// Metadados do macOS e arquivos ocultos, dentro de um caminho da Fonte.
 fn is_hidden(part: &str) -> bool {
     part == "__MACOSX" || part.starts_with('.')
@@ -190,7 +200,7 @@ enum Folder {
     Empty,
     /// Só imagens: a pasta é um Livro.
     Book,
-    /// Há CBZ ou ZIP: são várias Fontes.
+    /// Há pacotes (CBZ, ZIP, 7z): são várias Fontes.
     Shelf(Vec<Source>),
 }
 
@@ -241,12 +251,6 @@ fn scan(dir: &Path) -> io::Result<Folder> {
     }
     sources.sort_by(|a, b| order(a.path(), b.path()));
     Ok(Folder::Shelf(sources))
-}
-
-fn is_archive(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("cbz") || e.eq_ignore_ascii_case("zip"))
 }
 
 /// Os nomes que outros leitores dão à imagem de capa de uma pasta.
@@ -371,9 +375,48 @@ pub fn part_key(id: BookId, key: &str) -> String {
     format!("{id}/{key}")
 }
 
+/// O pacote de onde as imagens saem, reconhecido pelo conteúdo: a extensão
+/// muitas vezes está errada.
+enum Package {
+    Zip(ZipArchive<BufReader<File>>),
+    SevenZ(Box<SevenZ>),
+}
+
+/// O que separa as entradas de um pacote em imagens e `ComicInfo.xml`.
+#[derive(Default)]
+struct Entries {
+    images: Vec<Image>,
+    infos: Vec<Image>,
+}
+
+impl Entries {
+    fn add(&mut self, index: usize, raw: &str, encrypted: bool) -> Result<(), Error> {
+        let parts: Vec<&str> = raw
+            .split(['/', '\\'])
+            .filter(|p| !matches!(*p, "" | "." | ".."))
+            .collect();
+        if parts.iter().any(|p| is_hidden(p)) {
+            return Ok(());
+        }
+        let name = parts.join("/");
+        let origin = Origin::Entry(index);
+        if is_comic_info(&name) && !encrypted {
+            self.infos.push(Image { name, origin });
+            return Ok(());
+        }
+        match kind(&name) {
+            Kind::Image if encrypted => return Err(Error::PasswordProtected),
+            Kind::Image => self.images.push(Image { name, origin }),
+            Kind::UnsupportedImage => return Err(Error::UnsupportedImage { name }),
+            Kind::Other => {}
+        }
+        Ok(())
+    }
+}
+
 /// As imagens de uma Fonte que não é uma Junção.
 struct Listing {
-    zip: Option<ZipArchive<BufReader<File>>>,
+    package: Option<Package>,
     images: Vec<Image>,
     /// Quantas pastas do começo do caminho são comuns a todas as imagens.
     wrapper: usize,
@@ -408,7 +451,7 @@ impl Listing {
     }
 
     fn new(
-        zip: Option<ZipArchive<BufReader<File>>>,
+        package: Option<Package>,
         mut images: Vec<Image>,
         infos: Vec<Image>,
     ) -> Result<Self, Error> {
@@ -432,7 +475,7 @@ impl Listing {
             common.truncate(same);
         }
         Ok(Self {
-            zip,
+            package,
             wrapper: common.len(),
             images,
             infos,
@@ -462,44 +505,43 @@ impl Listing {
     }
 
     fn archive(path: &Path) -> Result<Self, Error> {
-        let file = File::open(path).map_err(Error::unreadable)?;
+        let mut file = File::open(path).map_err(Error::unreadable)?;
         if file.metadata().map_err(Error::unreadable)?.len() == 0 {
             return Err(Error::NoImages);
         }
-        let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
-        let (mut images, mut infos) = (Vec::new(), Vec::new());
-        for index in 0..zip.len() {
-            let entry = zip.by_index_raw(index).map_err(Error::unreadable)?;
-            if entry.is_dir() {
-                continue;
-            }
-            let raw = entry.name().map_err(Error::unreadable)?.into_owned();
-            let parts: Vec<&str> = raw
-                .split(['/', '\\'])
-                .filter(|p| !matches!(*p, "" | "." | ".."))
-                .collect();
-            if parts.iter().any(|p| is_hidden(p)) {
-                continue;
-            }
-            let name = parts.join("/");
-            if is_comic_info(&name) && !entry.encrypted() {
-                infos.push(Image {
-                    name,
-                    origin: Origin::Entry(index),
-                });
-                continue;
-            }
-            match kind(&name) {
-                Kind::Image if entry.encrypted() => return Err(Error::PasswordProtected),
-                Kind::Image => images.push(Image {
-                    name,
-                    origin: Origin::Entry(index),
-                }),
-                Kind::UnsupportedImage => return Err(Error::UnsupportedImage { name }),
-                Kind::Other => {}
-            }
+        let mut start = Vec::new();
+        (&mut file)
+            .take(6)
+            .read_to_end(&mut start)
+            .map_err(Error::unreadable)?;
+        file.rewind().map_err(Error::unreadable)?;
+        if start.starts_with(b"Rar!") {
+            return Err(Error::RarArchive);
         }
-        Self::new(Some(zip), images, infos)
+        let mut entries = Entries::default();
+        let package = if start == b"7z\xBC\xAF\x27\x1C" {
+            let mut package = SevenZ::open(file)?;
+            for (index, name, encrypted) in package.files() {
+                entries.add(index, name, encrypted)?;
+            }
+            let both = entries.images.iter().chain(&entries.infos);
+            package.want(both.filter_map(|image| match image.origin {
+                Origin::Entry(index) => Some(index),
+                Origin::File(_) => None,
+            }));
+            Package::SevenZ(Box::new(package))
+        } else {
+            let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
+            for index in 0..zip.len() {
+                let entry = zip.by_index_raw(index).map_err(Error::unreadable)?;
+                if !entry.is_dir() {
+                    let name = entry.name().map_err(Error::unreadable)?;
+                    entries.add(index, &name, entry.encrypted())?;
+                }
+            }
+            Package::Zip(zip)
+        };
+        Self::new(Some(package), entries.images, entries.infos)
     }
 
     fn len(&self) -> usize {
@@ -517,7 +559,7 @@ impl Listing {
     /// dela. Imagens soltas podem repetir o nome, então valem pelo caminho.
     fn key(&self, page: usize) -> (String, &str) {
         let image = &self.images[page];
-        let key = match (&self.zip, &image.origin) {
+        let key = match (&self.package, &image.origin) {
             (None, Origin::File(path)) if self.loose => path.to_string_lossy().into_owned(),
             _ => image.name.clone(),
         };
@@ -543,14 +585,20 @@ impl Listing {
                 .take(MAX_INFO_BYTES)
                 .read_to_end(&mut data)
                 .ok()?,
-            Origin::Entry(index) => self
-                .zip
-                .as_mut()?
-                .by_index(*index)
-                .ok()?
-                .take(MAX_INFO_BYTES)
-                .read_to_end(&mut data)
-                .ok()?,
+            Origin::Entry(index) => match self.package.as_mut()? {
+                Package::Zip(zip) => zip
+                    .by_index(*index)
+                    .ok()?
+                    .take(MAX_INFO_BYTES)
+                    .read_to_end(&mut data)
+                    .ok()?,
+                Package::SevenZ(package) => {
+                    File::open(package.extract(*index, MAX_INFO_BYTES).ok()??)
+                        .ok()?
+                        .read_to_end(&mut data)
+                        .ok()?
+                }
+            },
         };
         Some(data)
     }
@@ -565,14 +613,21 @@ impl Listing {
             Origin::File(path) => File::open(path)
                 .and_then(read_limited)
                 .map_err(|_| corrupt())?,
-            Origin::Entry(index) => {
-                let zip = self.zip.as_mut().ok_or_else(corrupt)?;
-                let entry = zip.by_index(*index).map_err(|error| match error {
-                    ZipError::Io(error) => Error::unreadable(error),
-                    _ => corrupt(),
-                })?;
-                read_limited(entry).map_err(|_| corrupt())?
-            }
+            Origin::Entry(index) => match self.package.as_mut().ok_or_else(corrupt)? {
+                Package::Zip(zip) => {
+                    let entry = zip.by_index(*index).map_err(|error| match error {
+                        ZipError::Io(error) => Error::unreadable(error),
+                        _ => corrupt(),
+                    })?;
+                    read_limited(entry).map_err(|_| corrupt())?
+                }
+                Package::SevenZ(package) => {
+                    let path = package.extract(*index, MAX_IMAGE_BYTES)?;
+                    File::open(path.ok_or_else(corrupt)?)
+                        .and_then(read_limited)
+                        .map_err(|_| corrupt())?
+                }
+            },
         };
         if data.len() as u64 > MAX_IMAGE_BYTES {
             return Err(corrupt());

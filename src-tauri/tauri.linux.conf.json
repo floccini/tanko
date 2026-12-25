@@ -1,0 +1,12 @@
+{
+  "productName": "Tanko",
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "category": "Utility",
+    "shortDescription": "Converte mangás para o Kindle",
+    "linux": {
+      "deb": { "desktopTemplate": "tanko.desktop" },
+      "rpm": { "desktopTemplate": "tanko.desktop" }
+    }
+  }
+}

@@ -210,7 +210,10 @@ export function BookRow({
         </p>
         {series && <p className="text-sm break-all text-muted">{series}</p>}
         {joined && <p className="text-sm text-muted">{texts.join.label(book.parts.length)}</p>}
-        <p className="flex items-center gap-1.5 text-sm text-muted">
+        {/* Durante a conversão, a etapa se separa dos dados do Livro. */}
+        <p
+          className={`flex items-center gap-1.5 text-sm text-muted ${state.step === "converting" ? "mt-2" : ""}`}
+        >
           {incomplete ? (
             <TriangleAlert aria-hidden className="size-4 shrink-0 text-danger" />
           ) : (

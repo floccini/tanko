@@ -16,9 +16,10 @@ import {
 import { useState } from "react";
 
 import type { CableState } from "./cable";
+import type { CalibreState } from "./calibre";
 import { goesByCable, openSendToKindle, type SendToKindle, type Stage } from "./core";
 import { Cover } from "./Cover";
-import { errorText } from "./errors";
+import { calibreErrorText, errorText } from "./errors";
 import { SizeWarning } from "./SizeWarning";
 import { texts } from "./i18n/pt-BR";
 import { ProgressBar } from "./ProgressBar";
@@ -68,11 +69,14 @@ function ImageList({ names }: { names: string[] }) {
 function DoneActions({
   verdict,
   onSend,
+  onSendCalibre,
   onShow,
 }: {
   verdict: SendToKindle;
   /** Ausente quando o Livro não pode ir por cabo agora. */
   onSend?: () => void;
+  /** Ausente sem a pasta do Calibre ou com uma entrega em andamento. */
+  onSendCalibre?: () => void;
   onShow: () => void;
 }) {
   const [failed, setFailed] = useState(false);
@@ -98,6 +102,11 @@ function DoneActions({
           >
             {texts.sendToKindle}
             <ExternalLink aria-hidden className="size-4" />
+          </Button>
+        )}
+        {onSendCalibre && (
+          <Button className={action} onClick={onSendCalibre}>
+            {texts.calibre.send}
           </Button>
         )}
         <Button className={action} onClick={onShow}>
@@ -132,6 +141,14 @@ function CableStatus({ state, name }: { state: CableState; name: string }) {
   );
 }
 
+function CalibreStatus({ state }: { state: CalibreState }) {
+  return (
+    <p className={`mt-1 text-sm ${state.step === "failed" ? "text-danger" : "text-muted"}`}>
+      {state.step === "failed" ? calibreErrorText(state.error) : texts.calibre[state.step]}
+    </p>
+  );
+}
+
 const iconButton = "size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink";
 
 type Props = {
@@ -152,6 +169,8 @@ type Props = {
   cable?: CableState;
   /** Ausente sem Kindle ligado ou com um envio em andamento. */
   onSend?: () => void;
+  calibre?: CalibreState;
+  onSendCalibre?: () => void;
   onConvertAnyway: () => void;
 };
 
@@ -169,6 +188,8 @@ export function BookRow({
   onShow,
   cable,
   onSend,
+  calibre,
+  onSendCalibre,
   onConvertAnyway,
 }: Props) {
   const { state } = book;
@@ -246,10 +267,12 @@ export function BookRow({
         )}
         {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && cable && <CableStatus state={cable} name={book.name} />}
+        {state.step === "done" && calibre && <CalibreStatus state={calibre} />}
         {state.step === "done" && (
           <DoneActions
             verdict={state.sendToKindle}
             onSend={goesByCable(state.book) ? onSend : undefined}
+            onSendCalibre={onSendCalibre}
             onShow={onShow}
           />
         )}

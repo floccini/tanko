@@ -16,7 +16,9 @@ export type CoreError =
         | "deviceBusy"
         | "deviceDenied"
         | "deviceLocked"
-        | "bookNotFound";
+        | "bookNotFound"
+        | "noCalibreFolder"
+        | "calibreFolderIsDestination";
     }
   | { kind: "unreadableSource" | "write" | "converter" | "deviceFailed"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
@@ -51,6 +53,7 @@ export type Settings = {
   doublePages: DoublePages;
   adjustments: Adjustments;
   destination: string | null;
+  calibreFolder: string | null;
   skipAuthorSearch: boolean;
 };
 
@@ -93,6 +96,8 @@ export type Shelf = {
 export type CoreCommand =
   | { type: "restore" | "clearDone" | "detectKindle" }
   | { type: "sendByCable"; ids: number[] }
+  | { type: "sendToCalibre"; ids: number[] }
+  | { type: "setCalibreFolder"; folder: string | null }
   | { type: "add"; sources: string[]; join?: boolean }
   | { type: "inspect"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
@@ -183,9 +188,16 @@ export type CableEvent =
   | { type: "sendFailed"; id: number; error: CoreError }
   | { type: "sendFinished"; sent: number; connected: boolean };
 
+/** Os eventos da entrega ao Calibre, que também não mudam a Fila. */
+export type CalibreEvent =
+  | { type: "calibreSent"; id: number }
+  | { type: "calibreFailed"; id: number; error: CoreError }
+  | { type: "calibreFinished"; sent: number };
+
 export type CoreEvent =
   | BookEvent
   | CableEvent
+  | CalibreEvent
   | { type: "inspected"; folders: Shelf[] }
   | { type: "shelfCover"; folder: string; book: number; jpeg: string | null }
   | { type: "kindle"; connected: boolean }

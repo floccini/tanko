@@ -89,6 +89,9 @@ fn main() -> ExitCode {
         | Event::SendSkipped { .. }
         | Event::SendFailed { .. }
         | Event::SendFinished { .. }
+        | Event::CalibreSent { .. }
+        | Event::CalibreFailed { .. }
+        | Event::CalibreFinished { .. }
         | Event::Waiting { .. }
         | Event::Started { .. }
         | Event::Overall { .. }

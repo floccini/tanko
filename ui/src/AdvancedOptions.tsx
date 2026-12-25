@@ -1,3 +1,4 @@
+import { Button } from "@base-ui/react/button";
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Popover } from "@base-ui/react/popover";
 import { Check, SlidersHorizontal } from "lucide-react";
@@ -5,12 +6,14 @@ import { useId } from "react";
 
 import type { Adjustments, DoublePages, ReadingDirection } from "./core";
 import { texts } from "./i18n/pt-BR";
+import { quiet } from "./styles";
 
 export type Choices = {
   readingDirection: ReadingDirection;
   doublePages: DoublePages;
   adjustments: Adjustments;
   skipAuthorSearch: boolean;
+  calibreFolder: string | null;
 };
 
 type Props = {
@@ -22,6 +25,8 @@ type Props = {
   onDoublePages: (doublePages: DoublePages) => void;
   onAdjustments: (adjustments: Adjustments) => void;
   onAuthorSearch: (enabled: boolean) => void;
+  onChooseCalibre: () => void;
+  onForgetCalibre: () => void;
 };
 
 /** O que quase ninguém precisa mudar, fora da tela principal. */
@@ -33,6 +38,8 @@ export function AdvancedOptions({
   onDoublePages,
   onAdjustments,
   onAuthorSearch,
+  onChooseCalibre,
+  onForgetCalibre,
 }: Props) {
   const { adjustments } = choices;
   const toggle = (key: keyof Adjustments, blocked = false) => (
@@ -80,6 +87,24 @@ export function AdvancedOptions({
               disabled={false}
               onChange={onAuthorSearch}
             />
+            <div className="flex flex-col gap-1 border-t border-line pt-4 text-sm">
+              <p className="font-medium">{texts.calibre.name}</p>
+              <p className="text-muted">{texts.calibre.help}</p>
+              <p className="text-muted">{texts.calibre.warning}</p>
+              {choices.calibreFolder && (
+                <p className="break-all select-text">{choices.calibreFolder}</p>
+              )}
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Button className={quiet} onClick={onChooseCalibre}>
+                  {choices.calibreFolder ? texts.calibre.change : texts.calibre.choose}
+                </Button>
+                {choices.calibreFolder && (
+                  <Button className={quiet} onClick={onForgetCalibre}>
+                    {texts.calibre.forget}
+                  </Button>
+                )}
+              </div>
+            </div>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

@@ -29,14 +29,12 @@ function entry(suffix) {
   return { url, signature };
 }
 
-const mac = entry("_universal.app.tar.gz");
 console.log(JSON.stringify({
   version,
   pub_date: new Date().toISOString(),
   platforms: {
     "windows-x86_64": entry("_x64-setup.exe"),
     "linux-x86_64": entry("_amd64.AppImage"),
-    "darwin-x86_64": mac,
-    "darwin-aarch64": mac,
+    "darwin-aarch64": entry("_aarch64.app.tar.gz"),
   },
 }, null, 2));

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Confere a imagem de disco: assinatura, arquiteturas e se o app abre.
+# Confere a imagem de disco: assinatura, arquitetura e se o app abre.
 set -euo pipefail
 
 volume=$(mktemp -d)
-hdiutil attach -nobrowse -readonly -mountpoint "$volume" target/universal-apple-darwin/release/pacotes/*.dmg
+hdiutil attach -nobrowse -readonly -mountpoint "$volume" target/release/pacotes/*.dmg
 trap 'hdiutil detach "$volume" -force' EXIT
 
 app="$volume/Tankō.app"
 codesign --verify --deep --strict "$app"
-lipo "$app/Contents/MacOS/tanko" -verify_arch x86_64 arm64
+arquiteturas=$(lipo -archs "$app/Contents/MacOS/tanko")
+[[ "$arquiteturas" == arm64 ]] || { echo "::error::Esperava só arm64, veio: $arquiteturas"; exit 1; }
 
 "$app/Contents/MacOS/tanko" &
 processo=$!

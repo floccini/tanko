@@ -6,8 +6,9 @@ A spec (#1) previa só Windows. Em 2026-12-24 passamos a publicar também Linux,
 |---|---|---|
 | Windows | instalador NSIS | x86_64 |
 | Linux | AppImage, deb e rpm, gerados no Ubuntu 22.04 | x86_64 |
-| macOS | dmg universal | Intel e Apple Silicon |
+| macOS | dmg | Apple Silicon (M1 ou mais novo) |
 
+- O macOS é só Apple Silicon: Macs com Intel ficam de fora.
 - O app do macOS leva só a assinatura local ("ad-hoc"), sem notarização: não há conta paga de desenvolvedor da Apple. Quem instala precisa liberar o app uma vez.
 - No Linux o `productName` é `Tanko`, porque o nome de um pacote deb não aceita "ō". A janela e o menu continuam com "Tankō".
 - O job do macOS roda em todo envio, como os do Windows e do Linux. Enquanto o repositório era privado, ele rodava só na main e nas releases, porque os minutos custavam caro; com o repositório público, os runners padrão não gastam cota.

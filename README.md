@@ -45,9 +45,9 @@ Precisa de uma distribuição do nível do Ubuntu 22.04 ou mais nova.
 - **Fedora e derivados:** `sudo dnf install ./Tanko_x.y.z_x86_64.rpm`
 - **Outras:** `chmod +x Tanko_x.y.z_amd64.AppImage` e abra o arquivo. Se pedir FUSE, instale o `libfuse2` ou rode com `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-### macOS (Intel e Apple Silicon)
+### macOS (Apple Silicon: M1 ou mais novo)
 
-1. Abra o `Tanko_x.y.z_universal.dmg` e arraste o Tankō para Aplicativos.
+1. Abra o `Tanko_x.y.z_aarch64.dmg` e arraste o Tankō para Aplicativos.
 2. Abra o app. Como ele não tem assinatura paga da Apple, o macOS avisa que não pôde verificá-lo. Feche o aviso.
 3. Em **Ajustes do Sistema > Privacidade e Segurança**, clique em **Abrir Mesmo Assim**. Isso só é pedido na primeira vez.
 

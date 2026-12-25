@@ -112,6 +112,7 @@ jobs:
 
   app-macos:
     name: App no macOS
+    # Runner Apple Silicon: o app sai só para arm64.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -120,22 +121,21 @@ jobs:
           node-version: 22
           cache: npm
       - uses: Swatinem/rust-cache@v2
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: cargo test -p tanko-core
       - run: npm ci
-      - name: Gerar o app universal
+      - name: Gerar o app
         env:
           VERSAO: ${{ inputs.versao }}
           ASSINAR: ${{ inputs.assinar }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: ./.github/scripts/gerar-app.sh --target universal-apple-darwin
+        run: ./.github/scripts/gerar-app.sh
       - name: Testar o app
         run: ./.github/scripts/testar-macos.sh
       - uses: actions/upload-artifact@v7
         with:
           name: tanko-macos
-          path: target/universal-apple-darwin/release/pacotes/*
+          path: target/release/pacotes/*
           if-no-files-found: error
           retention-days: 14
       - name: Testar a atualização entre duas versões

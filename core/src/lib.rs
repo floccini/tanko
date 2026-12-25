@@ -27,6 +27,7 @@ mod reading;
 mod settings;
 mod sevenz;
 mod source;
+mod split;
 mod store;
 
 use std::{
@@ -44,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 pub use adjust::Adjustments;
 pub use author::{Internet, Web};
+pub use book::Stage;
 pub use destination::Choice;
 use destination::Destination;
 use device::Kindle;
@@ -284,14 +286,25 @@ pub enum Event {
     Started {
         id: BookId,
     },
+    /// A etapa do Livro e quanto dele já foi feito, de 0 a 100. A porcentagem
+    /// não volta, e só chega a 100 com o Livro gravado.
     Progress {
         id: BookId,
-        done: usize,
-        total: usize,
+        stage: Stage,
+        percent: u8,
+    },
+    /// Quanto da conversão inteira já foi feito, quando ela tem mais de um
+    /// Livro. Um Livro que falhou ou foi pulado conta como acabado.
+    Overall {
+        percent: u8,
     },
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Os arquivos do Livro quando ele saiu em Partes, em ordem, e `book` é
+        /// o primeiro; vazio quando é um arquivo só.
+        #[serde(rename = "bookParts")]
+        book_parts: Vec<PathBuf>,
         /// Imagens que ficaram de fora: o Livro tem Páginas faltando.
         missing: Vec<String>,
         /// Preenchido quando o Livro é um EPUB.
@@ -446,32 +459,25 @@ pub enum SendToKindle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Estimate {
     pub bytes: u64,
-    pub verdict: Fit,
+    /// Em quantos arquivos ele deve sair.
+    pub parts: usize,
+    /// Perto o bastante do limite para o erro da estimativa fazer diferença:
+    /// `parts` é o maior número provável.
+    pub unsure: bool,
 }
-
-/// Como o tamanho previsto se compara ao limite do Send to Kindle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Fit {
-    Fits,
-    /// Perto o bastante para o erro da estimativa fazer diferença.
-    Close,
-    TooLarge,
-}
-
-/// A partir de quanto a estimativa já não garante que o EPUB caiba.
-const CLOSE_TO_LIMIT: u64 = SEND_TO_KINDLE_LIMIT / 10 * 9;
 
 impl Estimate {
-    fn new(bytes: u64) -> Self {
-        let verdict = if bytes > SEND_TO_KINDLE_LIMIT {
-            Fit::TooLarge
-        } else if bytes > CLOSE_TO_LIMIT {
-            Fit::Close
-        } else {
-            Fit::Fits
+    fn new(size: &book::Size, limit: u64) -> Self {
+        let parts = |limit| {
+            let cover = size.blocks.first().map_or(0, |block| block.bytes);
+            split::plan(&size.blocks, split::budget(limit, cover)).len()
         };
-        Self { bytes, verdict }
+        let (likely, worst) = (parts(limit), parts(limit / 10 * 9));
+        Self {
+            bytes: size.bytes,
+            parts: worst,
+            unsure: worst > likely,
+        }
     }
 }
 
@@ -493,12 +499,10 @@ const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
 
 /// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
 /// Livro continua pronto e quem decide é a própria página.
-fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+fn send_to_kindle(files: &[PathBuf], format: Format, limit: u64) -> Option<SendToKindle> {
     (format == Format::Epub).then(|| {
-        if book
-            .metadata()
-            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
-        {
+        let too_large = |file: &PathBuf| file.metadata().is_ok_and(|m| m.len() > limit);
+        if files.iter().any(too_large) {
             SendToKindle::TooLarge
         } else {
             SendToKindle::Accepted
@@ -529,7 +533,7 @@ pub struct Core {
     /// Quem está estimando e quem espera a vez.
     estimating: parallel::Turns,
     /// As estimativas já feitas nesta sessão, para o aviso voltar na hora.
-    estimates: Mutex<Vec<(EstimateKey, u64)>>,
+    estimates: Mutex<Vec<(EstimateKey, Estimate)>>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
     /// Sem isto, o núcleo não procura aparelhos.
@@ -538,6 +542,8 @@ pub struct Core {
     searching: Mutex<HashMap<BookId, usize>>,
     /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
     parallel: usize,
+    /// O tamanho que nenhum arquivo EPUB pode passar.
+    limit: u64,
 }
 
 /// Marca os Livros em busca até ela acabar, mesmo por um pânico.
@@ -598,6 +604,39 @@ struct Choices {
     /// A resposta dada para todos os conflitos. A trava também é a vez de
     /// perguntar.
     for_all: Mutex<Option<Choice>>,
+}
+
+/// A porcentagem da conversão inteira: a média dos Livros dela.
+#[derive(Default)]
+struct Overall {
+    /// Os Livros que já começaram, cada um com a sua porcentagem.
+    started: HashMap<BookId, u8>,
+    last: Option<u8>,
+}
+
+impl Overall {
+    fn set(&mut self, id: BookId, percent: u8) {
+        self.started.insert(id, percent);
+    }
+
+    /// `waiting` são os Livros que ainda esperam a vez nesta conversão.
+    fn report(&mut self, waiting: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        // Quem voltou para a espera conta de novo do começo.
+        for id in waiting {
+            self.started.remove(id);
+        }
+        let books = self.started.len() + waiting.len();
+        if books < 2 {
+            return;
+        }
+        let done: usize = self.started.values().map(|&p| usize::from(p)).sum();
+        // Um Livro que entra no meio não faz a porcentagem voltar.
+        let percent = ((done / books) as u8).max(self.last.unwrap_or(0));
+        if self.last != Some(percent) {
+            self.last = Some(percent);
+            on_event(Event::Overall { percent });
+        }
+    }
 }
 
 /// O que chega de quem está convertendo.
@@ -661,6 +700,7 @@ impl Core {
             usb: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
+            limit: SEND_TO_KINDLE_LIMIT,
         }
     }
 
@@ -668,6 +708,12 @@ impl Core {
     /// depende do processador.
     pub fn with_parallel_books(mut self, books: usize) -> Self {
         self.parallel = books.max(1);
+        self
+    }
+
+    /// Troca o limite do Send to Kindle, em bytes: um EPUB maior sai em Partes.
+    pub fn with_send_to_kindle_limit(mut self, bytes: u64) -> Self {
+        self.limit = bytes;
         self
     }
 
@@ -1177,13 +1223,13 @@ impl Core {
             source: entry.source,
         };
         // Sem esperar a vez: quem já tem resposta não fica atrás das outras.
-        let mut bytes = self.estimated(&key);
-        if bytes.is_none() {
+        let mut estimate = self.estimated(&key);
+        if estimate.is_none() {
             let size = parallel::size(&key.source);
             let _turn = self.estimating.wait(size, self.parallel);
             // O mesmo pedido pode ter sido respondido enquanto este esperava.
-            bytes = self.estimated(&key);
-            if bytes.is_none() {
+            estimate = self.estimated(&key);
+            if estimate.is_none() {
                 let options = book::Options {
                     profile,
                     adjustments: key.adjustments,
@@ -1193,25 +1239,24 @@ impl Core {
                     skip_corrupt: true,
                 };
                 // Uma falha não é guardada: a próxima vez tenta de novo.
-                bytes = preview(|| book::estimate_epub(&key.source, &options)).ok();
-                if let Some(bytes) = bytes {
-                    self.estimates().push((key, bytes));
+                estimate = preview(|| book::estimate_epub(&key.source, &options))
+                    .ok()
+                    .map(|size| Estimate::new(&size, self.limit));
+                if let Some(estimate) = estimate {
+                    self.estimates().push((key, estimate));
                 }
             }
         }
-        on_event(Event::EpubEstimate {
-            id,
-            estimate: bytes.map(Estimate::new),
-        });
+        on_event(Event::EpubEstimate { id, estimate });
     }
 
-    fn estimated(&self, key: &EstimateKey) -> Option<u64> {
+    fn estimated(&self, key: &EstimateKey) -> Option<Estimate> {
         let estimates = self.estimates();
         let found = estimates.iter().find(|(made, _)| made == key);
-        found.map(|&(_, bytes)| bytes)
+        found.map(|&(_, estimate)| estimate)
     }
 
-    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, u64)>> {
+    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, Estimate)>> {
         self.estimates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1250,6 +1295,7 @@ impl Core {
                 on_event(Event::Completed {
                     id,
                     book,
+                    book_parts: entry.book_parts,
                     missing: entry.missing,
                     send_to_kindle: entry.send_to_kindle,
                 });
@@ -1318,6 +1364,7 @@ impl Core {
             let budget = parallel::memory_budget();
             // A memória do próximo, para não reler a Fonte a cada volta.
             let mut measured: Option<(BookId, u64)> = None;
+            let mut overall = Overall::default();
             loop {
                 while active.len() < self.parallel {
                     let busy: Vec<BookId> = active.keys().copied().collect();
@@ -1348,6 +1395,8 @@ impl Core {
                     };
                     active.insert(id, memory);
                     on_event(Event::Started { id });
+                    overall.set(id, 0);
+                    overall.report(&self.queue().waiting_in_run(), on_event);
                     let (worker, choices) = (Worker(sender.clone(), id), &choices);
                     scope.spawn(move || {
                         self.make_one(next, choices, &mut |event| {
@@ -1367,11 +1416,22 @@ impl Core {
                 // uma Capa que acabou, um Livro que entrou na conversão.
                 match messages.recv_timeout(Duration::from_millis(50)) {
                     Ok(Message::Event(event, delivered)) => {
+                        let progress = match &*event {
+                            Event::Progress { id, percent, .. } => Some((*id, *percent)),
+                            _ => None,
+                        };
                         on_event(*event);
+                        if let Some((id, percent)) = progress {
+                            // Os 100 de um Livro só contam quando ele termina.
+                            overall.set(id, percent.min(99));
+                            overall.report(&self.queue().waiting_in_run(), on_event);
+                        }
                         let _ = delivered.send(());
                     }
                     Ok(Message::Finished(id)) => {
                         active.remove(&id);
+                        overall.set(id, 100);
+                        overall.report(&self.queue().waiting_in_run(), on_event);
                     }
                     Err(_) => {}
                 }
@@ -1394,9 +1454,10 @@ impl Core {
         let result = self
             .convert(&next, &options, choices, on_event)
             .map(|made| {
-                made.map(|book::Made { path, missing }| queue::Done {
-                    send_to_kindle: send_to_kindle(&path, next.format),
-                    book: path,
+                made.map(|book::Made { files, missing }| queue::Done {
+                    send_to_kindle: send_to_kindle(&files, next.format, self.limit),
+                    book: files[0].clone(),
+                    book_parts: if files.len() > 1 { files } else { Vec::new() },
                     missing,
                 })
             });
@@ -1404,11 +1465,13 @@ impl Core {
         on_event(match result {
             Ok(Some(queue::Done {
                 book,
+                book_parts,
                 missing,
                 send_to_kindle,
             })) => Event::Completed {
                 id,
                 book,
+                book_parts,
                 missing,
                 send_to_kindle,
             },
@@ -1445,7 +1508,10 @@ impl Core {
                     external_cover: external_cover.as_deref(),
                 },
                 options,
-                &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
+                self.limit,
+                &mut |stage, percent| {
+                    (on_event.borrow_mut())(Event::Progress { id, stage, percent })
+                },
                 &mut |book| {
                     // Uma pergunta de cada vez, e a resposta "para todos" vale
                     // para quem estava esperando a vez de perguntar.

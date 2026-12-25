@@ -30,6 +30,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { errorText } from "./errors";
 import { PanelFailure } from "./Failure";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
+import { ProgressBar } from "./ProgressBar";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
 import { ShelfDialog } from "./ShelfDialog";
@@ -47,6 +48,8 @@ export function App() {
   // meio de outra.
   const [runs, setRuns] = useState(0);
   const converting = runs > 0;
+  // Só chega quando a conversão tem mais de um Livro.
+  const [overall, setOverall] = useState<number | null>(null);
   const [broken, setBroken] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
   const [summary, setSummary] = useState({ done: 0, failed: 0, skipped: 0 });
@@ -94,6 +97,9 @@ export function App() {
           break;
         case "savedDataDamaged":
           notice(texts.damaged);
+          break;
+        case "overall":
+          setOverall(event.percent);
           break;
         case "conflict":
         case "deviceConflict":
@@ -274,7 +280,10 @@ export function App() {
   async function convert(command: CoreCommand) {
     // "Converter mesmo assim" pode entrar no meio de outra conversão: o resumo
     // só recomeça quando não há nenhuma.
-    if (running.current === 0) setSummary({ done: 0, failed: 0, skipped: 0 });
+    if (running.current === 0) {
+      setSummary({ done: 0, failed: 0, skipped: 0 });
+      setOverall(null);
+    }
     running.current += 1;
     setRuns((n) => n + 1);
     await send(command, (event) => {
@@ -496,6 +505,13 @@ export function App() {
           </>
         )}
       </section>
+
+      {converting && overall !== null && (
+        <div>
+          <p className="text-sm font-medium">{texts.overall}</p>
+          <ProgressBar label={texts.overall} percent={overall} />
+        </div>
+      )}
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}

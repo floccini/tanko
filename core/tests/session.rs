@@ -30,6 +30,7 @@ fn completed(sandbox: &Sandbox, id: u64, name: &str) -> Event {
     Event::Completed {
         id,
         book: sandbox.books().join(name),
+        book_parts: Vec::new(),
         missing: Vec::new(),
         send_to_kindle: None,
     }
@@ -107,7 +108,7 @@ fn an_interrupted_book_waits_again_and_leaves_no_partial_files() {
             format: Format::Mobi,
         },
         |event| {
-            if matches!(event, Event::Progress { done: 1, .. }) {
+            if matches!(event, Event::Progress { .. }) {
                 saved = fs::read(sandbox.data().join("fila.json")).unwrap();
             }
         },
@@ -374,6 +375,7 @@ fn a_finished_epub_still_offers_send_to_kindle_after_reopening() {
         Some(&Event::Completed {
             id: 1,
             book: sandbox.books().join("a.epub"),
+            book_parts: Vec::new(),
             missing: Vec::new(),
             send_to_kindle: Some(SendToKindle::Accepted),
         })
@@ -445,6 +447,7 @@ fn corrupt_images_and_missing_pages_are_remembered() {
         Some(&Event::Completed {
             id: 1,
             book: sandbox.books().join("a.mobi"),
+            book_parts: Vec::new(),
             missing: names,
             send_to_kindle: None,
         })

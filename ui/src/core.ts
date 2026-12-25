@@ -116,6 +116,11 @@ export type CoreCommand =
 
 export type Choice = "replace" | "skip" | "keepBoth";
 
+export type Stage =
+  | { name: "unpacking"; source: string }
+  | { name: "converting" }
+  | { name: "writing"; format: Format };
+
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
   | ({ type: "added" | "located"; id: number; source: string } & Info)
@@ -124,19 +129,21 @@ export type BookEvent =
   | { type: "unjoined"; id: number; books: ({ id: number; source: string } & Info)[] }
   | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "coverSearch"; id: number; active: boolean }
-  | { type: "progress"; id: number; done: number; total: number }
+  | { type: "progress"; id: number; stage: Stage; percent: number }
   | {
       type: "completed";
       id: number;
       book: string;
+      /** Os arquivos quando o Livro saiu em Partes; `book` é o primeiro. */
+      bookParts: string[];
       sendToKindle: SendToKindle;
       missing: string[];
     }
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 
-/** O tamanho previsto do EPUB, e como se compara ao limite do Send to Kindle. */
-export type Estimate = { bytes: number; verdict: "fits" | "close" | "tooLarge" };
+/** O tamanho previsto do EPUB, e em quantas Partes ele deve sair. */
+export type Estimate = { bytes: number; parts: number; unsure: boolean };
 
 /** As respostas sobre as imagens de uma Fonte, que não mudam a Fila. */
 type PreviewEvent =
@@ -161,6 +168,7 @@ export type CoreEvent =
   | { type: "kindle"; connected: boolean }
   | { type: "deviceConflict"; id: number; book: string }
   | PreviewEvent
+  | { type: "overall"; percent: number }
   | { type: "savedDataDamaged" }
   | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }

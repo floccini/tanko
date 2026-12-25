@@ -40,6 +40,9 @@ export const texts = {
       .filter(Boolean)
       .join(", ") + ".",
   destination: "Os Livros vão para a pasta Tankō, em Documentos.",
+  profile: "Perfil",
+  untested: "não testado",
+  untestedHint: "Este Perfil ainda não foi conferido no aparelho.",
   convert: "Converter",
   converting: "Convertendo…",
   errors: {
@@ -56,6 +59,7 @@ export const texts = {
     corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
     write: () => "Não consegui gravar o Livro. Confira o espaço em disco e a pasta Documentos.",
     converter: () => "O conversor falhou ao gerar o Livro.",
+    unknownProfile: () => "Este Perfil não existe mais. Escolha outro.",
     unexpected: () => "Algo deu errado na conversão.",
   },
   detail: "Detalhe técnico",

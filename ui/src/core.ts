@@ -4,7 +4,16 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type CoreError =
   | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage"; name: string };
+  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string };
+
+export type Profile = {
+  id: string;
+  name: string;
+  /** Largura e altura; `null` no Perfil "Original". */
+  screen: [number, number] | null;
+  color: boolean;
+  tested: boolean;
+};
 
 export type Format = "mobi" | "azw3" | "epub";
 
@@ -15,9 +24,11 @@ export type CoreCommand =
   | { type: "remove"; id: number }
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
-  | { type: "setFormat"; format: Format };
+  | { type: "setFormat"; format: Format }
+  | { type: "listProfiles" }
+  | { type: "selectProfile"; id: string };
 
-/** Os eventos de um Livro da Fila. */
+/** Os eventos de um Livro na Fila. */
 export type BookEvent =
   | { type: "added"; id: number; source: string; title: string }
   | { type: "removed" | "started"; id: number }
@@ -28,7 +39,9 @@ export type BookEvent =
 export type CoreEvent =
   | BookEvent
   | { type: "settings"; settings: { format: Format } }
-  | { type: "settingsNotSaved"; error: CoreError };
+  | { type: "settingsNotSaved"; error: CoreError }
+  | { type: "profiles"; profiles: Profile[]; selected: string }
+  | { type: "rejected"; error: CoreError };
 
 export const openSendToKindle = () => invoke<void>("open_send_to_kindle");
 

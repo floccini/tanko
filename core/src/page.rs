@@ -1,0 +1,149 @@
+//! De uma imagem da Fonte ao JPEG de uma Página, conforme o Perfil.
+
+use std::io::Cursor;
+
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Luma, Rgb,
+    codecs::jpeg::JpegEncoder,
+    imageops::{self, FilterType},
+};
+
+use crate::{Error, profile::Profile};
+
+const JPEG_QUALITY: u8 = 92;
+/// Tom abaixo do qual um pixel da borda conta como preto.
+const BLACK: u8 = 64;
+
+pub struct Page {
+    pub jpeg: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// O maior tamanho na mesma proporção que cabe na tela, ampliando se preciso.
+pub fn fit((width, height): (u32, u32), (screen_w, screen_h): (u32, u32)) -> (u32, u32) {
+    let scale = f64::min(
+        f64::from(screen_w) / f64::from(width),
+        f64::from(screen_h) / f64::from(height),
+    );
+    (
+        ((f64::from(width) * scale).round() as u32).clamp(1, screen_w),
+        ((f64::from(height) * scale).round() as u32).clamp(1, screen_h),
+    )
+}
+
+/// A imagem é sempre decodificada inteira, para que um arquivo corrompido não
+/// vire um Livro quebrado.
+pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Error> {
+    let corrupt = || Error::CorruptImage {
+        name: name.to_string(),
+    };
+    let reader = ImageReader::new(Cursor::new(&data))
+        .with_guessed_format()
+        .map_err(|_| corrupt())?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().map_err(|_| corrupt())?;
+    let orientation = decoder.orientation().map_err(|_| corrupt())?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| corrupt())?;
+
+    let Some(screen) = profile.screen else {
+        // "Original": JPEG entra intacto; os outros tipos só mudam de tipo.
+        let (width, height) = (image.width(), image.height());
+        let jpeg = if format == Some(ImageFormat::Jpeg) {
+            data
+        } else {
+            encode(&flatten(image)).ok_or_else(corrupt)?
+        };
+        return Ok(Page {
+            jpeg,
+            width,
+            height,
+        });
+    };
+
+    // O JPEG novo não leva o EXIF, então a rotação é aplicada aqui.
+    image.apply_orientation(orientation);
+    let mut image = flatten(image);
+    if !profile.color {
+        image = DynamicImage::from(image.into_luma8());
+    }
+    let jpeg = encode(&on_screen(&image, screen)).ok_or_else(corrupt)?;
+    Ok(Page {
+        jpeg,
+        width: screen.0,
+        height: screen.1,
+    })
+}
+
+/// Reduz a cinza ou RGB de 8 bits. JPEG não tem transparência: o que era
+/// transparente fica branco.
+fn flatten(image: DynamicImage) -> DynamicImage {
+    if image.color().has_alpha() {
+        let gray = !image.color().has_color();
+        let mut rgba = image.into_rgba8();
+        for pixel in rgba.pixels_mut() {
+            let alpha = u16::from(pixel[3]);
+            for channel in 0..3 {
+                pixel[channel] =
+                    ((u16::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
+            }
+        }
+        let image = DynamicImage::ImageRgba8(rgba);
+        if gray {
+            image.into_luma8().into()
+        } else {
+            image.into_rgb8().into()
+        }
+    } else if image.color().has_color() {
+        image.into_rgb8().into()
+    } else {
+        image.into_luma8().into()
+    }
+}
+
+/// A imagem ajustada e centralizada em uma Página do tamanho da tela.
+fn on_screen(image: &DynamicImage, screen: (u32, u32)) -> DynamicImage {
+    let black = has_black_border(image);
+    let (width, height) = fit((image.width(), image.height()), screen);
+    let resized = image.resize_exact(width, height, FilterType::Lanczos3);
+    if (width, height) == screen {
+        return resized;
+    }
+    let left = i64::from((screen.0 - width) / 2);
+    let top = i64::from((screen.1 - height) / 2);
+    let shade = if black { 0 } else { 255 };
+    match resized {
+        DynamicImage::ImageLuma8(gray) => {
+            let mut page = image::GrayImage::from_pixel(screen.0, screen.1, Luma([shade]));
+            imageops::replace(&mut page, &gray, left, top);
+            page.into()
+        }
+        other => {
+            let mut page = image::RgbImage::from_pixel(screen.0, screen.1, Rgb([shade; 3]));
+            imageops::replace(&mut page, &other.into_rgb8(), left, top);
+            page.into()
+        }
+    }
+}
+
+/// Se a maior parte do contorno da imagem é preta.
+fn has_black_border(image: &DynamicImage) -> bool {
+    let gray = image.to_luma8();
+    let (width, height) = gray.dimensions();
+    let horizontal = (0..width).flat_map(|x| [(x, 0), (x, height - 1)]);
+    let vertical = (0..height).flat_map(|y| [(0, y), (width - 1, y)]);
+    let (mut dark, mut total) = (0u64, 0u64);
+    for (x, y) in horizontal.chain(vertical) {
+        dark += u64::from(gray.get_pixel(x, y)[0] < BLACK);
+        total += 1;
+    }
+    dark * 2 > total
+}
+
+fn encode(image: &DynamicImage) -> Option<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    image
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY))
+        .ok()?;
+    Some(jpeg)
+}

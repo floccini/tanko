@@ -16,7 +16,7 @@ const icons = {
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
 
-function errorText(error: CoreError) {
+export function errorText(error: CoreError) {
   return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
 }
 

@@ -15,6 +15,7 @@ pub enum Error {
     CorruptImage { name: String },
     Write { detail: String },
     Converter { detail: String },
+    UnknownProfile { name: String },
 }
 
 impl Error {

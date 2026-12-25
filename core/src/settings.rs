@@ -14,6 +14,8 @@ const FILE: &str = "configuracoes.json";
 #[serde(default)]
 pub struct Settings {
     pub format: Format,
+    /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
+    pub profile: String,
 }
 
 /// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.

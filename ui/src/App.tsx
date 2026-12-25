@@ -6,8 +6,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
-import { BookRow } from "./BookRow";
+import { BookRow, errorText } from "./BookRow";
 import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
 
@@ -22,6 +23,10 @@ export function App() {
   const [converting, setConverting] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
+  const [saving, setSaving] = useState(false);
+
   // Vazio até o núcleo dizer qual foi a última escolha.
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
@@ -32,6 +37,10 @@ export function App() {
       setFormatNotSaved(false);
     } else if (event.type === "settingsNotSaved") {
       setFormatNotSaved(true);
+    } else if (event.type === "profiles") {
+      setProfiles({ list: event.profiles, selected: event.selected });
+    } else if (event.type === "rejected") {
+      setBroken(errorText(event.error));
     } else {
       dispatch(event);
     }
@@ -43,7 +52,7 @@ export function App() {
       try {
         await execute(command, receive);
       } catch (error) {
-        setBroken(String(error));
+        setBroken(`${texts.errors.unexpected()} ${String(error)}`);
       }
     },
     [receive],
@@ -66,11 +75,20 @@ export function App() {
 
   useEffect(() => {
     void send({ type: "loadSettings" });
+    void send({ type: "listProfiles" });
   }, [send]);
 
   function chooseFormat(chosen: Format) {
     setChosenFormat(chosen);
     void send({ type: "setFormat", format: chosen });
+  }
+
+  async function changeProfile(id: string) {
+    // Mostra a escolha já; o núcleo responde com o que ficou gravado.
+    setProfiles((current) => current && { ...current, selected: id });
+    setSaving(true);
+    await send({ type: "selectProfile", id });
+    setSaving(false);
   }
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
@@ -152,9 +170,7 @@ export function App() {
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && (
-          <p className="text-danger select-text">
-            {texts.errors.unexpected()} {broken}
-          </p>
+          <p className="text-danger select-text">{broken}</p>
         )}
         {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
@@ -191,15 +207,20 @@ export function App() {
         </div>
       )}
 
-      <footer className="flex items-center justify-between gap-4">
+      <footer className="flex flex-col gap-3">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button
-          className={primary}
-          disabled={!format || pending === 0 || converting}
-          onClick={start}
-        >
-          {converting ? texts.converting : texts.convert}
-        </Button>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          {profiles && (
+            <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          <Button
+            className={`${primary} ml-auto`}
+            disabled={!format || pending === 0 || converting || saving}
+            onClick={start}
+          >
+            {converting ? texts.converting : texts.convert}
+          </Button>
+        </div>
       </footer>
     </main>
   );

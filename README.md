@@ -1,6 +1,6 @@
 # Tankō
 
-App para Windows, feito em Rust, que converte mangás de vários formatos para o Kindle.
+App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
 > Em construção. Hoje o app recebe CBZ, ZIP, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
 > Fonte em `Documentos\Tankō`, ou na pasta que você escolher, com as Páginas ajustadas ao Perfil do
@@ -21,7 +21,11 @@ App para Windows, feito em Rust, que converte mangás de vários formatos para o
 
 ## Instalar
 
-1. Na [página de releases](https://github.com/floccini/tanko/releases/latest), baixe o arquivo `Tanko_x.y.z_x64-setup.exe`.
+Baixe o arquivo do seu sistema na [página de releases](https://github.com/floccini/tanko/releases/latest).
+
+### Windows
+
+1. Baixe o arquivo `Tanko_x.y.z_x64-setup.exe`.
 2. Abra o arquivo. A instalação é só para o seu usuário e não pede senha de administrador.
 
 O instalador não tem assinatura digital paga, então o Windows pode avisar que não reconhece o app:
@@ -31,7 +35,23 @@ O instalador não tem assinatura digital paga, então o Windows pode avisar que 
 
 Faça isso só com o arquivo baixado da página acima.
 
-Para atualizar, baixe a versão nova e instale por cima: as configurações continuam. Se o computador não tiver o WebView2 (o Windows 11 já vem com ele), o instalador o baixa, e para isso precisa de internet.
+Para atualizar no Windows, baixe a versão nova e instale por cima: as configurações continuam. Se o computador não tiver o WebView2 (o Windows 11 já vem com ele), o instalador o baixa, e para isso precisa de internet.
+
+### Linux (x86_64)
+
+Precisa de uma distribuição do nível do Ubuntu 22.04 ou mais nova.
+
+- **Ubuntu, Debian e derivados:** `sudo apt install ./Tanko_x.y.z_amd64.deb`
+- **Fedora e derivados:** `sudo dnf install ./Tanko_x.y.z_x86_64.rpm`
+- **Outras:** `chmod +x Tanko_x.y.z_amd64.AppImage` e abra o arquivo. Se pedir FUSE, instale o `libfuse2` ou rode com `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+### macOS (Intel e Apple Silicon)
+
+1. Abra o `Tanko_x.y.z_universal.dmg` e arraste o Tankō para Aplicativos.
+2. Abra o app. Como ele não tem assinatura paga da Apple, o macOS avisa que não pôde verificá-lo. Feche o aviso.
+3. Em **Ajustes do Sistema > Privacidade e Segurança**, clique em **Abrir Mesmo Assim**. Isso só é pedido na primeira vez.
+
+Faça isso só com o arquivo baixado da página de releases.
 
 ## Desenvolvimento
 
@@ -58,4 +78,4 @@ git tag v0.1.0 origin/main
 git push origin v0.1.0
 ```
 
-O GitHub Actions roda os testes, gera o instalador e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.
+O GitHub Actions roda os testes, gera os instaladores de Windows, Linux e macOS e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.

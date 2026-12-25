@@ -1,4 +1,4 @@
-# Uma tag vX.Y.Z publica o instalador do Windows em uma release.
+# Uma tag vX.Y.Z publica os instaladores de Windows, Linux e macOS em uma release.
 name: Release
 
 on:
@@ -24,7 +24,7 @@ jobs:
           fi
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
 
-  # Os mesmos testes e o mesmo instalador de cada push.
+  # Os mesmos testes e instaladores do CI.
   ci:
     needs: versao
     uses: ./.github/workflows/ci.yml
@@ -40,7 +40,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: tanko-windows
+          pattern: tanko-*
+          merge-multiple: true
+          path: pacotes
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -48,5 +50,12 @@ jobs:
         run: |
           previa=()
           if [[ "$VERSAO" == *-* ]]; then previa=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "Tanko_${VERSAO}_x64-setup.exe" \
+          # Um arquivo que falte para a publicação inteira.
+          arquivos=()
+          for nome in _x64-setup.exe _amd64.AppImage _amd64.deb _x86_64.rpm _universal.dmg; do
+            arquivo="pacotes/Tanko_${VERSAO}${nome}"
+            test -f "$arquivo" || { echo "::error::Falta $arquivo"; exit 1; }
+            arquivos+=("$arquivo")
+          done
+          gh release create "$GITHUB_REF_NAME" "${arquivos[@]}" \
             --verify-tag --title "Tankō $VERSAO" --generate-notes "${previa[@]}"

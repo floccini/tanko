@@ -202,6 +202,8 @@ export const texts = {
     cancel: "Cancelar",
     save: "Salvar",
   },
+  finished: "Conversão concluída",
+  finishedWithFailure: "A conversão falhou",
   summary: (done: number, failed: number, skipped: number) =>
     [
       done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),

@@ -110,6 +110,8 @@ fn main() -> ExitCode {
         | Event::SettingsNotSaved { .. }
         | Event::NotSaved { .. }
         | Event::SavedDataDamaged
+        | Event::Inspected { .. }
+        | Event::ShelfCover { .. }
         | Event::Profiles { .. } => {}
     };
     if let Some(id) = profile {
@@ -120,6 +122,7 @@ fn main() -> ExitCode {
         core.execute(
             Command::Add {
                 sources: vec![source],
+                join: false,
             },
             &mut report,
         );

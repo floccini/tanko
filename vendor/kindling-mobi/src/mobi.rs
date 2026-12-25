@@ -78,6 +78,7 @@ pub fn build_mobi_reporting(
     opf_path: &Path,
     output_path: &Path,
     kf8_only: bool,
+    doc_type: Option<&str>,
     on_image: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Box<dyn std::error::Error>> {
     let extracted = ExtractedEpub::from_opf_path(opf_path)?;
@@ -91,7 +92,7 @@ pub fn build_mobi_reporting(
         false, // no_hd_images
         false, // creator_tag
         kf8_only,
-        None,  // doc_type
+        doc_type,
         false, // kindle_limits
         true,  // self_check
         false, // kindlegen_parity

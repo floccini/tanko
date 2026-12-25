@@ -11,9 +11,11 @@ import { quiet } from "./styles";
 /** A pergunta sobre um arquivo que já existe. Esc vale como "Pular". */
 export function ConflictDialog({
   book,
+  title,
   onChoose,
 }: {
   book: string;
+  title: string;
   onChoose: (choice: Choice, applyToAll: boolean) => void;
 }) {
   const [applyToAll, setApplyToAll] = useState(false);
@@ -29,7 +31,7 @@ export function ConflictDialog({
           initialFocus={safest}
           className="fixed top-1/2 left-1/2 flex max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-auto rounded-xl border border-line bg-surface p-5 text-ink shadow-lg"
         >
-          <AlertDialog.Title className="font-semibold">{texts.conflict.title}</AlertDialog.Title>
+          <AlertDialog.Title className="font-semibold">{title}</AlertDialog.Title>
           <AlertDialog.Description className="text-sm break-all text-muted select-text">
             {book}
           </AlertDialog.Description>

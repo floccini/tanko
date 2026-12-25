@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { openSendToKindle, type SendToKindle, type Stage } from "./core";
+import type { CableState } from "./cable";
+import { goesByCable, openSendToKindle, type SendToKindle, type Stage } from "./core";
 import { Cover } from "./Cover";
 import { errorText } from "./errors";
 import { SizeWarning } from "./SizeWarning";
@@ -63,13 +64,27 @@ function ImageList({ names }: { names: string[] }) {
 }
 
 /** O que se faz com um Livro pronto, lado a lado. */
-function DoneActions({ verdict, onShow }: { verdict: SendToKindle; onShow: () => void }) {
+function DoneActions({
+  verdict,
+  onSend,
+  onShow,
+}: {
+  verdict: SendToKindle;
+  /** Ausente quando o Livro não pode ir por cabo agora. */
+  onSend?: () => void;
+  onShow: () => void;
+}) {
   const [failed, setFailed] = useState(false);
 
   return (
     <div className="mt-2 text-sm">
       {verdict === "tooLarge" && <p className="mb-2 text-danger">{texts.sendToKindleTooLarge}</p>}
       <div className="flex flex-wrap gap-2">
+        {onSend && (
+          <Button className={action} onClick={onSend}>
+            {texts.cable.send}
+          </Button>
+        )}
         {verdict && (
           <Button
             className={`${action} inline-flex items-center gap-2`}
@@ -93,6 +108,29 @@ function DoneActions({ verdict, onShow }: { verdict: SendToKindle; onShow: () =>
   );
 }
 
+/** Em que pé está a cópia deste Livro para o Kindle. */
+function CableStatus({ state, name }: { state: CableState; name: string }) {
+  if (state.step === "sending") {
+    return (
+      <ProgressBar
+        label={texts.cable.progressLabel(name)}
+        percent={Math.floor((state.done * 100) / (state.total || 1))}
+      />
+    );
+  }
+  return (
+    <p className={`mt-1 text-sm ${state.step === "failed" ? "text-danger" : "text-muted"}`}>
+      {state.step === "failed"
+        ? errorText(state.error)
+        : state.step === "sent"
+          ? state.cover
+            ? texts.cable.sent
+            : texts.cable.sentWithoutThumbnail
+          : texts.cable[state.step]}
+    </p>
+  );
+}
+
 const iconButton = "size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink";
 
 type Props = {
@@ -109,6 +147,9 @@ type Props = {
   onRemove: () => void;
   onLocate: (folder: boolean) => void;
   onShow: () => void;
+  cable?: CableState;
+  /** Ausente sem Kindle ligado ou com um envio em andamento. */
+  onSend?: () => void;
   onConvertAnyway: () => void;
 };
 
@@ -123,6 +164,8 @@ export function BookRow({
   onRemove,
   onLocate,
   onShow,
+  cable,
+  onSend,
   onConvertAnyway,
 }: Props) {
   const { state } = book;
@@ -193,7 +236,14 @@ export function BookRow({
           </p>
         )}
         {incomplete && <ImageList names={state.missing} />}
-        {state.step === "done" && <DoneActions verdict={state.sendToKindle} onShow={onShow} />}
+        {state.step === "done" && cable && <CableStatus state={cable} name={book.name} />}
+        {state.step === "done" && (
+          <DoneActions
+            verdict={state.sendToKindle}
+            onSend={goesByCable(state.book) ? onSend : undefined}
+            onShow={onShow}
+          />
+        )}
         {joined && state.step !== "done" && state.step !== "converting" && (
           <Button className={`${action} mt-2`} onClick={onUnjoin}>
             {texts.join.undo}

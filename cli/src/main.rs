@@ -76,7 +76,14 @@ fn main() -> ExitCode {
             },
             |_| {},
         ),
-        Event::Waiting { .. }
+        Event::Kindle { .. }
+        | Event::Sending { .. }
+        | Event::DeviceConflict { .. }
+        | Event::Sent { .. }
+        | Event::SendSkipped { .. }
+        | Event::SendFailed { .. }
+        | Event::SendFinished { .. }
+        | Event::Waiting { .. }
         | Event::Started { .. }
         | Event::Overall { .. }
         | Event::Removed { .. }

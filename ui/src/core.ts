@@ -2,7 +2,18 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type CoreError =
-  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "splitArchive" | "noImages" | "diskFull" }
+  | { kind:
+        | "sourceNotFound"
+        | "unsupportedSource"
+        | "passwordProtected"
+        | "splitArchive"
+        | "noImages"
+        | "diskFull"
+        | "noKindle"
+        | "deviceDisconnected"
+        | "deviceFull"
+        | "bookNotFound";
+    }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }
@@ -66,7 +77,8 @@ export type CoverChoice =
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
-  | { type: "restore" | "clearDone" }
+  | { type: "restore" | "clearDone" | "detectKindle" }
+  | { type: "sendByCable"; ids: number[] }
   | { type: "add"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
   | { type: "setCover"; id: number; cover: CoverChoice }
@@ -128,8 +140,19 @@ type PreviewEvent =
   | { type: "previewFailed"; id: number; cover: CoverChoice | null; error: CoreError }
   | { type: "epubEstimate"; id: number; estimate: Estimate | null };
 
+/** Os eventos do envio por cabo, que não mudam a Fila. */
+export type CableEvent =
+  | { type: "sending"; id: number; done: number; total: number }
+  | { type: "sent"; id: number; cover: boolean }
+  | { type: "sendSkipped"; id: number }
+  | { type: "sendFailed"; id: number; error: CoreError }
+  | { type: "sendFinished"; sent: number; connected: boolean };
+
 export type CoreEvent =
   | BookEvent
+  | CableEvent
+  | { type: "kindle"; connected: boolean }
+  | { type: "deviceConflict"; id: number; book: string }
   | PreviewEvent
   | { type: "overall"; percent: number }
   | { type: "savedDataDamaged" }
@@ -171,6 +194,15 @@ export async function estimateEpub(id: number) {
   const answer = await ask({ type: "estimateEpub", id });
   return answer.type === "epubEstimate" ? answer.estimate : null;
 }
+
+/** Se há um Kindle ligado por cabo. */
+export async function detectKindle() {
+  const answer = await ask({ type: "detectKindle" });
+  return answer.type === "kindle" && answer.connected;
+}
+
+/** Só estes o Kindle abre quando copiados por cabo. */
+export const goesByCable = (book: string) => /\.(mobi|azw3)$/i.test(book);
 
 /** Mostra o arquivo do Livro na pasta dele. */
 export async function showBook(book: string) {

@@ -46,7 +46,7 @@ pub fn remove_temporaries(dir: &Path) {
 }
 
 /// Um nome de arquivo novo e vazio, que não é de mais ninguém.
-fn temporary(dir: &Path) -> io::Result<PathBuf> {
+pub fn temporary(dir: &Path) -> io::Result<PathBuf> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -115,7 +115,7 @@ fn is_device(name: &str) -> bool {
 }
 
 /// Primeiro nome livre: "Nome (2).mobi", "Nome (3).mobi"...
-fn free_path(dir: &Path, name: &str, extension: &str) -> PathBuf {
+pub fn free_path(dir: &Path, name: &str, extension: &str) -> PathBuf {
     let mut n = 2;
     loop {
         let path = dir.join(format!("{name} ({n}).{extension}"));

@@ -12,6 +12,7 @@ mod book;
 mod converter;
 mod cover;
 mod destination;
+mod device;
 mod epub;
 mod error;
 mod format;
@@ -46,6 +47,8 @@ pub use author::{Internet, Web};
 pub use book::Stage;
 pub use destination::Choice;
 use destination::Destination;
+use device::Kindle;
+pub use device::{Mounted, Usb, Volume};
 pub use error::Error;
 pub use format::Format;
 pub use metadata::Details;
@@ -147,7 +150,14 @@ pub enum Command {
     /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
     /// Vale a partir da próxima conversão.
     SetDestination { folder: Option<PathBuf> },
-    /// Responde a um [`Event::Conflict`]. Com `apply_to_all`, a escolha vale
+    /// Procura um Kindle ligado por cabo; a resposta é [`Event::Kindle`].
+    DetectKindle,
+    /// Copia para o Kindle os Livros dos Concluídos pedidos que são MOBI ou
+    /// AZW3; os outros são ignorados. Cada um responde com [`Event::Sending`] e
+    /// depois [`Event::Sent`], [`Event::SendSkipped`] ou [`Event::SendFailed`];
+    /// no fim vem [`Event::SendFinished`]. Sem Kindle, [`Event::Rejected`].
+    SendByCable { ids: Vec<BookId> },
+    /// Responde a um [`Event::Conflict`] ou [`Event::DeviceConflict`]. Com `apply_to_all`, a escolha vale
     /// para os próximos conflitos da mesma conversão.
     #[serde(rename_all = "camelCase")]
     ResolveConflict {
@@ -298,6 +308,38 @@ pub enum Event {
         profiles: Vec<Profile>,
         selected: String,
     },
+    Kindle {
+        connected: bool,
+    },
+    /// Quantos bytes do Livro já foram para o Kindle.
+    Sending {
+        id: BookId,
+        done: u64,
+        total: u64,
+    },
+    /// O Kindle já tem um arquivo com o nome do Livro. O envio espera um
+    /// [`Command::ResolveConflict`], como em [`Event::Conflict`].
+    DeviceConflict {
+        id: BookId,
+        book: PathBuf,
+    },
+    /// O Livro está no Kindle. `cover` diz se a miniatura da Capa foi junto.
+    Sent {
+        id: BookId,
+        cover: bool,
+    },
+    SendSkipped {
+        id: BookId,
+    },
+    SendFailed {
+        id: BookId,
+        error: Error,
+    },
+    /// O envio acabou. Com o Kindle ainda ligado, já é seguro desconectar.
+    SendFinished {
+        sent: usize,
+        connected: bool,
+    },
     /// Um comando que não é de um Livro não pôde ser cumprido.
     Rejected {
         error: Error,
@@ -445,6 +487,10 @@ pub struct Core {
     damaged: bool,
     question: Mutex<Question>,
     answered: Condvar,
+    /// A vez de perguntar, entre a conversão e o envio.
+    asking: Mutex<()>,
+    /// Um envio ao Kindle de cada vez.
+    sending: Mutex<()>,
     saving: Mutex<()>,
     /// Quem está estimando e quem espera a vez.
     estimating: parallel::Turns,
@@ -452,6 +498,8 @@ pub struct Core {
     estimates: Mutex<Vec<(EstimateKey, u64)>>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
+    /// Sem isto, o núcleo não procura aparelhos.
+    usb: Option<Box<dyn Usb>>,
     /// Os Livros com busca em andamento, que a conversão espera.
     searching: Mutex<HashMap<BookId, usize>>,
     /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
@@ -603,10 +651,13 @@ impl Core {
             damaged,
             question: Mutex::default(),
             answered: Condvar::new(),
+            asking: Mutex::default(),
+            sending: Mutex::default(),
             saving: Mutex::default(),
             estimating: parallel::Turns::default(),
             estimates: Mutex::default(),
             web: None,
+            usb: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
         }
@@ -623,6 +674,12 @@ impl Core {
     /// diz.
     pub fn with_web(mut self, web: impl Web + 'static) -> Self {
         self.web = Some(Box::new(web));
+        self
+    }
+
+    /// Deixa o núcleo procurar um Kindle ligado por cabo.
+    pub fn with_usb(mut self, usb: impl Usb + 'static) -> Self {
+        self.usb = Some(Box::new(usb));
         self
     }
 
@@ -875,6 +932,10 @@ impl Core {
                 Ok(settings) => on_event(self.settings(settings)),
                 Err(error) => on_event(Event::Rejected { error }),
             },
+            Command::DetectKindle => on_event(Event::Kindle {
+                connected: self.kindle().is_some(),
+            }),
+            Command::SendByCable { ids } => self.send_by_cable(&ids, &mut on_event),
             Command::ResolveConflict {
                 id,
                 choice,
@@ -1355,8 +1416,14 @@ impl Core {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
                     for_all.unwrap_or_else(|| {
-                        let (choice, apply_to_all) =
-                            self.ask(id, book, &mut **on_event.borrow_mut());
+                        let (choice, apply_to_all) = self.ask(
+                            id,
+                            Event::Conflict {
+                                id,
+                                book: book.to_path_buf(),
+                            },
+                            &mut **on_event.borrow_mut(),
+                        );
                         if apply_to_all {
                             *for_all = Some(choice);
                         }
@@ -1382,22 +1449,93 @@ impl Core {
     }
 
     /// Faz a pergunta e espera a resposta.
-    fn ask(&self, id: BookId, book: &Path, on_event: &mut dyn FnMut(Event)) -> (Choice, bool) {
+    fn ask(&self, id: BookId, event: Event, on_event: &mut dyn FnMut(Event)) -> (Choice, bool) {
+        let _asking = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
         *self.question() = Question {
             id: Some(id),
             answer: None,
         };
         // Sem a trava: a resposta pode vir de dentro deste aviso.
-        on_event(Event::Conflict {
-            id,
-            book: book.to_path_buf(),
-        });
+        on_event(event);
         let mut question = self
             .answered
             .wait_while(self.question(), |q| q.answer.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         question.id = None;
         question.answer.take().unwrap_or((Choice::Skip, false))
+    }
+
+    fn kindle(&self) -> Option<Kindle> {
+        Kindle::find(self.usb.as_deref()?)
+    }
+
+    fn send_by_cable(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        let _sending = self.sending.lock().unwrap_or_else(PoisonError::into_inner);
+        let books: Vec<(BookId, PathBuf)> = {
+            let queue = self.queue();
+            let kindle_format = |book: &Path| {
+                book.extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case(Format::Mobi.extension())
+                        || extension.eq_ignore_ascii_case(Format::Azw3.extension())
+                })
+            };
+            ids.iter()
+                .filter_map(|&id| Some((id, queue.get(id)?.book.clone()?)))
+                .filter(|(_, book)| kindle_format(book))
+                .collect()
+        };
+        let Some(kindle) = self.kindle() else {
+            return on_event(Event::Rejected {
+                error: Error::NoKindle,
+            });
+        };
+        kindle.remove_leftovers();
+        let (mut for_all, mut sent) = (None, 0);
+        for (id, book) in books {
+            // Procurado de novo: o espaço livre mudou, ou o cabo saiu.
+            let Some(kindle) = self.kindle() else {
+                on_event(Event::SendFailed {
+                    id,
+                    error: Error::DeviceDisconnected,
+                });
+                continue;
+            };
+            let total = book.metadata().map_or(0, |m| m.len());
+            on_event(Event::Sending { id, done: 0, total });
+            // A pergunta e o progresso usam o mesmo destino dos eventos.
+            let events = std::cell::RefCell::new(&mut *on_event);
+            let result = kindle.send(
+                &book,
+                for_all,
+                &mut |existing| {
+                    let question = Event::DeviceConflict {
+                        id,
+                        book: existing.to_path_buf(),
+                    };
+                    let (choice, apply_to_all) = self.ask(id, question, &mut **events.borrow_mut());
+                    if apply_to_all {
+                        for_all = Some(choice);
+                    }
+                    choice
+                },
+                &mut |done, total| (events.borrow_mut())(Event::Sending { id, done, total }),
+            );
+            on_event(match result {
+                Ok(Some(_)) => {
+                    sent += 1;
+                    let cover = converter::thumbnail(&book).is_some_and(|(name, image)| {
+                        kindle.install_thumbnail(&name, &image).is_ok()
+                    });
+                    Event::Sent { id, cover }
+                }
+                Ok(None) => Event::SendSkipped { id },
+                Err(error) => Event::SendFailed { id, error },
+            });
+        }
+        on_event(Event::SendFinished {
+            sent,
+            connected: self.kindle().is_some(),
+        });
     }
 
     fn destination(&self) -> Destination {

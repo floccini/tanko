@@ -8,6 +8,8 @@ mod update;
 
 use std::{path::PathBuf, sync::Arc};
 
+#[cfg(not(target_os = "macos"))]
+use tanko_core::Plugged;
 use tanko_core::{Command, Core, Event, Folders, Internet, Mounted};
 use tauri::{Manager, RunEvent, State, ipc::Channel};
 use update::Updates;
@@ -80,7 +82,11 @@ fn main() {
                 work: paths.app_cache_dir()?.join("trabalho"),
                 data: paths.app_data_dir()?,
             });
-            app.manage(Arc::new(core.with_web(Internet).with_usb(Mounted)));
+            let core = core.with_web(Internet).with_usb(Mounted);
+            // No macOS o sistema prende o Kindle MTP, e o envio fica de fora.
+            #[cfg(not(target_os = "macos"))]
+            let core = core.with_mtp(Plugged);
+            app.manage(Arc::new(core));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

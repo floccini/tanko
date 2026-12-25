@@ -17,6 +17,7 @@ mod epub;
 mod error;
 mod format;
 mod metadata;
+mod mtp;
 mod natural;
 mod page;
 mod parallel;
@@ -49,11 +50,12 @@ pub use author::{Internet, Web};
 pub use book::Stage;
 pub use destination::Choice;
 use destination::Destination;
-use device::Kindle;
+use device::{Drive, Kindle};
 pub use device::{Mounted, Usb, Volume};
 pub use error::Error;
 pub use format::Format;
 pub use metadata::Details;
+pub use mtp::{Mtp, Plugged};
 pub use profile::Profile;
 pub use reading::{DoublePages, ReadingDirection};
 pub use settings::Settings;
@@ -590,6 +592,7 @@ pub struct Core {
     web: Option<Box<dyn Web>>,
     /// Sem isto, o núcleo não procura aparelhos.
     usb: Option<Box<dyn Usb>>,
+    mtp: Option<Box<dyn Mtp>>,
     /// Os Livros com busca em andamento, que a conversão espera.
     searching: Mutex<HashMap<BookId, usize>>,
     /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
@@ -751,6 +754,7 @@ impl Core {
             previews: preview::Previews::default(),
             web: None,
             usb: None,
+            mtp: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
             limit: SEND_TO_KINDLE_LIMIT,
@@ -780,6 +784,12 @@ impl Core {
     /// Deixa o núcleo procurar um Kindle ligado por cabo.
     pub fn with_usb(mut self, usb: impl Usb + 'static) -> Self {
         self.usb = Some(Box::new(usb));
+        self
+    }
+
+    /// Deixa o núcleo procurar também um Kindle que usa MTP (os mais novos).
+    pub fn with_mtp(mut self, mtp: impl Mtp + 'static) -> Self {
+        self.mtp = Some(Box::new(mtp));
         self
     }
 
@@ -1042,7 +1052,7 @@ impl Core {
                 Err(error) => on_event(Event::Rejected { error }),
             },
             Command::DetectKindle => on_event(Event::Kindle {
-                connected: self.kindle().is_some(),
+                connected: self.kindle_connected(),
             }),
             Command::SendByCable { ids } => self.send_by_cable(&ids, &mut on_event),
             Command::ResolveConflict {
@@ -1639,8 +1649,22 @@ impl Core {
         question.answer.take().unwrap_or((Choice::Skip, false))
     }
 
-    fn kindle(&self) -> Option<Kindle> {
-        Kindle::find(self.usb.as_deref()?)
+    fn drive(&self) -> Option<Drive<'_>> {
+        Drive::find(self.usb.as_deref()?)
+    }
+
+    /// Se há um Kindle no cabo, sem abrir uma conversa com o MTP.
+    fn kindle_connected(&self) -> bool {
+        self.drive().is_some() || self.mtp.as_deref().is_some_and(mtp::connected)
+    }
+
+    /// A unidade USB vem antes: é a que não depende de mais ninguém.
+    fn kindle(&self) -> Result<Box<dyn Kindle + '_>, Error> {
+        if let Some(drive) = self.drive() {
+            return Ok(Box::new(drive));
+        }
+        let mtp = self.mtp.as_deref().ok_or(Error::NoKindle)?;
+        Ok(Box::new(mtp::Device::open(mtp)?))
     }
 
     fn send_by_cable(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
@@ -1658,27 +1682,26 @@ impl Core {
                 .filter(|(_, book)| kindle_format(book))
                 .collect()
         };
-        let Some(kindle) = self.kindle() else {
-            return on_event(Event::Rejected {
-                error: Error::NoKindle,
-            });
+        let mut kindle = match self.kindle() {
+            Ok(kindle) => kindle,
+            Err(error) => return on_event(Event::Rejected { error }),
         };
         kindle.remove_leftovers();
         let (mut for_all, mut sent) = (None, 0);
         for (id, book) in books {
-            // Procurado de novo: o espaço livre mudou, ou o cabo saiu.
-            let Some(kindle) = self.kindle() else {
+            if !kindle.refresh() {
                 on_event(Event::SendFailed {
                     id,
                     error: Error::DeviceDisconnected,
                 });
                 continue;
-            };
+            }
             let total = book.metadata().map_or(0, |m| m.len());
             on_event(Event::Sending { id, done: 0, total });
             // A pergunta e o progresso usam o mesmo destino dos eventos.
             let events = std::cell::RefCell::new(&mut *on_event);
-            let result = kindle.send(
+            let result = device::send(
+                &mut *kindle,
                 &book,
                 for_all,
                 &mut |existing| {
@@ -1706,10 +1729,10 @@ impl Core {
                 Err(error) => Event::SendFailed { id, error },
             });
         }
-        on_event(Event::SendFinished {
-            sent,
-            connected: self.kindle().is_some(),
-        });
+        let connected = kindle.refresh();
+        // Fecha a conversa MTP antes de dizer que já pode desconectar.
+        drop(kindle);
+        on_event(Event::SendFinished { sent, connected });
     }
 
     fn destination(&self) -> Destination {

@@ -8,7 +8,12 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
 > limpar um Concluído não apaga o arquivo. Quando a conversão termina, o sistema mostra uma notificação; no macOS, aceite o pedido de permissão na primeira vez.
 > Com um Kindle que aparece como unidade USB (como o Paperwhite 2018) ligado por cabo, um botão nos
-> Concluídos copia os MOBI e AZW3 para ele, com a Capa. No macOS o envio pode não funcionar.
+> Concluídos copia os MOBI e AZW3 para ele, com a Capa. O mesmo botão serve aos Kindles mais novos,
+> que usam MTP, no Linux e no Windows; no macOS o envio a eles fica de fora, e aos outros pode não
+> funcionar. No Linux, se o gerenciador de arquivos já abriu o Kindle, o app o ejeta de lá antes de
+> copiar; quem usa o AppImage talvez precise instalar o `.deb` ou o `.rpm` para ter permissão de
+> abrir o aparelho. O Kindle pode apagar a miniatura da Capa de um Livro copiado por cabo quando
+> se conecta à internet.
 > Título, série, volume, autor e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte, como
 > em `[Autor] Título`) e podem ser corrigidos na Fila. A Capa é a do volume (a do primeiro, em um
 > capítulo avulso), e dá para trocá-la por uma imagem da Fonte ou por um arquivo seu. Para achar a

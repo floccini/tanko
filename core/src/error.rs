@@ -41,6 +41,17 @@ pub enum Error {
     DeviceDisconnected,
     /// O Livro não cabe no Kindle.
     DeviceFull,
+    /// Outro programa (o gerenciador de arquivos, em geral) está usando o
+    /// Kindle MTP.
+    DeviceBusy,
+    /// O sistema não deixa o app abrir o Kindle MTP (no Linux, regras do udev).
+    DeviceDenied,
+    /// O Kindle MTP ainda não mostra os arquivos, como quando está bloqueado.
+    DeviceLocked,
+    /// Outra falha do Kindle MTP.
+    DeviceFailed {
+        detail: String,
+    },
     /// O arquivo do Livro pronto não está mais onde foi gravado.
     BookNotFound,
     Write {

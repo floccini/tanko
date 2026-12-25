@@ -12,9 +12,12 @@ export type CoreError =
         | "noKindle"
         | "deviceDisconnected"
         | "deviceFull"
+        | "deviceBusy"
+        | "deviceDenied"
+        | "deviceLocked"
         | "bookNotFound";
     }
-  | { kind: "unreadableSource" | "write" | "converter"; detail: string }
+  | { kind: "unreadableSource" | "write" | "converter" | "deviceFailed"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };

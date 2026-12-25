@@ -91,8 +91,12 @@ impl Details {
         let named = from_name(&source.title());
         let mut info = Pages::open(source)
             .ok()
-            .and_then(|mut pages| pages.comic_info())
-            .and_then(|data| from_comic_info(&data))
+            .and_then(|mut pages| {
+                pages
+                    .file_details()
+                    .map(with_volume)
+                    .or_else(|| pages.comic_info().and_then(|data| from_comic_info(&data)))
+            })
             .unwrap_or_default();
         if is_group(&info.author) {
             info.author.clear();
@@ -215,6 +219,26 @@ fn clean(text: &str) -> String {
     words.join(" ").chars().take(MAX_CHARS).collect()
 }
 
+/// Muitos EPUB só dizem a série e o volume dentro do título, como em
+/// "Berserk v01".
+fn with_volume(info: Details) -> Details {
+    if !info.series.is_empty() {
+        return info;
+    }
+    let parsed = from_name(&clean(&info.title));
+    if parsed.volume.is_none() {
+        return info;
+    }
+    Details {
+        author: if info.author.is_empty() {
+            parsed.author.clone()
+        } else {
+            info.author
+        },
+        ..parsed
+    }
+}
+
 /// `None` se o arquivo não for um XML válido.
 fn from_comic_info(data: &[u8]) -> Option<Details> {
     let text = decode(data)?;
@@ -239,7 +263,7 @@ fn from_comic_info(data: &[u8]) -> Option<Details> {
 }
 
 /// UTF-8 ou UTF-16, com ou sem marca no começo.
-fn decode(data: &[u8]) -> Option<String> {
+pub(crate) fn decode(data: &[u8]) -> Option<String> {
     let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|&c| unit(c)).collect();
         String::from_utf16(&units).ok()

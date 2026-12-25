@@ -6,6 +6,7 @@ export type CoreError =
         | "sourceNotFound"
         | "unsupportedSource"
         | "passwordProtected"
+        | "drmProtected"
         | "splitArchive"
         | "noImages"
         | "diskFull"
@@ -19,6 +20,7 @@ export type CoreError =
     }
   | { kind: "unreadableSource" | "write" | "converter" | "deviceFailed"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
+  | { kind: "pageNotImage"; page: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
 

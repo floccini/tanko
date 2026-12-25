@@ -1,6 +1,5 @@
 import { Button } from "@base-ui/react/button";
 import { Checkbox } from "@base-ui/react/checkbox";
-import { Progress } from "@base-ui/react/progress";
 import {
   Check,
   CircleAlert,
@@ -16,11 +15,12 @@ import {
 import { useState } from "react";
 
 import type { CableState } from "./cable";
-import { goesByCable, openSendToKindle, type SendToKindle } from "./core";
+import { goesByCable, openSendToKindle, type SendToKindle, type Stage } from "./core";
 import { Cover } from "./Cover";
 import { errorText } from "./errors";
 import { SizeWarning } from "./SizeWarning";
 import { texts } from "./i18n/pt-BR";
+import { ProgressBar } from "./ProgressBar";
 import type { QueuedBook } from "./queue";
 import { checkbox } from "./styles";
 
@@ -33,6 +33,17 @@ const icons = {
   skipped: <CircleSlash aria-hidden className="size-4 shrink-0 text-muted" />,
   failed: <CircleAlert aria-hidden className="size-4 shrink-0 text-danger" />,
 };
+
+function stageText(stage: Stage) {
+  switch (stage.name) {
+    case "unpacking":
+      return texts.stages.unpacking(stage.source);
+    case "converting":
+      return texts.stages.converting;
+    case "writing":
+      return texts.stages.writing(texts.formats[stage.format].name);
+  }
+}
 
 const action =
   "cursor-pointer rounded-md border border-line px-3 py-1 text-sm font-medium text-ink hover:border-muted";
@@ -101,15 +112,10 @@ function DoneActions({
 function CableStatus({ state, name }: { state: CableState; name: string }) {
   if (state.step === "sending") {
     return (
-      <Progress.Root
-        aria-label={texts.cable.progressLabel(name)}
-        value={state.done}
-        max={state.total || 1}
-      >
-        <Progress.Track className="mt-2 h-2 overflow-hidden rounded-full bg-line">
-          <Progress.Indicator className="h-full bg-accent transition-[width]" />
-        </Progress.Track>
-      </Progress.Root>
+      <ProgressBar
+        label={texts.cable.progressLabel(name)}
+        percent={Math.floor((state.done * 100) / (state.total || 1))}
+      />
     );
   }
   return (
@@ -211,7 +217,9 @@ export function BookRow({
             ? texts.sourceMissing
             : incomplete
               ? texts.incomplete(state.missing.length)
-              : texts.states[state.step]}
+              : state.step === "converting" && state.stage
+                ? stageText(state.stage)
+                : texts.states[state.step]}
         </p>
         {estimateVersion && state.step !== "done" && state.step !== "converting" && !missing && (
           <SizeWarning
@@ -220,20 +228,15 @@ export function BookRow({
           />
         )}
         {state.step === "converting" && (
-          <Progress.Root
-            aria-label={texts.progressLabel(book.name)}
-            value={state.total === null ? null : state.done}
-            max={state.total ?? 100}
-          >
-            <Progress.Track className="mt-2 h-2 overflow-hidden rounded-full bg-line">
-              <Progress.Indicator className="h-full bg-accent transition-[width]" />
-            </Progress.Track>
-          </Progress.Root>
+          <ProgressBar label={texts.progressLabel(book.name)} percent={state.percent} />
         )}
         {state.step === "done" && (
           <p className="truncate text-sm text-muted select-text" title={state.book}>
             {state.book}
           </p>
+        )}
+        {state.step === "done" && state.bookParts.length > 1 && (
+          <p className="text-sm text-muted">{texts.bookParts(state.bookParts.length)}</p>
         )}
         {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && cable && <CableStatus state={cable} name={book.name} />}

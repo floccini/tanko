@@ -72,6 +72,38 @@ pub fn build_mobi(
     )
 }
 
+/// Tankō: [`build_mobi`] for a book, calling `on_image(done, total)` after each
+/// image record, which is where nearly all the time goes.
+pub fn build_mobi_reporting(
+    opf_path: &Path,
+    output_path: &Path,
+    kf8_only: bool,
+    doc_type: Option<&str>,
+    on_image: &mut dyn FnMut(usize, usize),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let extracted = ExtractedEpub::from_opf_path(opf_path)?;
+    build_mobi_from_extracted_with_fonts(
+        &extracted,
+        output_path,
+        false, // no_compress
+        false, // headwords_only
+        None,  // srcs_data
+        false, // include_cmet
+        false, // no_hd_images
+        false, // creator_tag
+        kf8_only,
+        doc_type,
+        false, // kindle_limits
+        true,  // self_check
+        false, // kindlegen_parity
+        false, // strict_accents
+        false, // fold_accents
+        false, // force_user_fonts
+        None,  // injection
+        on_image,
+    )
+}
+
 /// Build a MOBI file from an already-parsed [`ExtractedEpub`].
 ///
 /// Identical behavior to [`build_mobi`], but takes the parsed OPF via
@@ -115,6 +147,7 @@ pub fn build_mobi_from_extracted(
         fold_accents,
         force_user_fonts,
         None,
+        &mut |_, _| {},
     )
 }
 
@@ -140,6 +173,7 @@ pub fn build_mobi_from_extracted_with_fonts(
     fold_accents: bool,
     force_user_fonts: bool,
     injection: Option<&crate::font_injection::FontInjection>,
+    on_image: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Box<dyn std::error::Error>> {
     if injection.is_some() && force_user_fonts {
         return Err("font injection conflicts with --force-user-fonts".into());
@@ -206,6 +240,7 @@ pub fn build_mobi_from_extracted_with_fonts(
             kindlegen_parity,
             force_user_fonts,
             injection,
+            on_image,
         )
     }
 }
@@ -909,6 +944,7 @@ fn build_book_mobi(
     kindlegen_parity: bool,
     force_user_fonts: bool,
     injection: Option<&crate::font_injection::FontInjection>,
+    on_image: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Box<dyn std::error::Error>> {
     // The device keys font selection (and hyphenation) on the book's
     // language, so a missing or unrecognized dc:language silently lands the
@@ -1017,6 +1053,7 @@ fn build_book_mobi(
             href_to_recindex.insert(href.clone(), recindex);
             image_records.push(Vec::new());
         }
+        on_image(idx + 1, image_items.len());
     }
 
     if !image_records.is_empty() {

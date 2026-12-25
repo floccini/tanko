@@ -29,6 +29,7 @@ import { EditPanel } from "./EditPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { errorText } from "./errors";
 import { PanelFailure } from "./Failure";
+import { Preview } from "./Preview";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { ProgressBar } from "./ProgressBar";
 import { texts } from "./i18n/pt-BR";
@@ -70,6 +71,7 @@ export function App() {
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const [editing, setEditing] = useState<number | null>(null);
+  const [previewing, setPreviewing] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
 
   // Ao fim de uma conversão, os Concluídos aparecem mesmo que ainda haja uma
@@ -129,6 +131,9 @@ export function App() {
         case "thumbnail":
         case "previewFailed":
         case "epubEstimate":
+        case "preview":
+        case "imagePreviewFailed":
+        case "measuring":
         case "kindle":
           break;
         default:
@@ -346,6 +351,7 @@ export function App() {
       }
       onUnjoin={() => void send({ type: "unjoin", id: book.id })}
       onEdit={() => setEditing(book.id)}
+      onPreview={() => setPreviewing(book.id)}
       onRemove={() => void send({ type: "remove", id: book.id })}
       onConvertAnyway={() =>
         format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
@@ -378,6 +384,7 @@ export function App() {
   const chosen = joinable.filter((b) => selection.includes(b.id)).map((b) => b.id);
   // O painel fecha se o Livro sair da Fila ou começar a ser convertido.
   const edited = pending.find((b) => b.id === editing && b.state.step !== "converting");
+  const previewed = pending.find((b) => b.id === previewing && b.state.step !== "converting");
 
   return (
     <main className="flex h-full flex-col gap-4 overflow-auto p-6">
@@ -628,6 +635,20 @@ export function App() {
             version={choices?.readingDirection ?? ""}
             onSave={(details, order, cover) => void save(edited.id, details, order, cover)}
             onClose={() => setEditing(null)}
+          />
+        </ErrorBoundary>
+      )}
+      {previewed && choices && (
+        <ErrorBoundary
+          key={previewed.id}
+          fallback={() => (
+            <PanelFailure text={texts.failure.preview} onRetry={() => setPreviewing(null)} />
+          )}
+        >
+          <Preview
+            book={previewed}
+            direction={choices.readingDirection}
+            onClose={() => setPreviewing(null)}
           />
         </ErrorBoundary>
       )}

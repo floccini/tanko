@@ -98,7 +98,10 @@ fn chapters_of_one_series_ask_once_and_the_author_reaches_the_book() {
     let service = Service::answering(&[obra()]);
     let core = sandbox.core().with_web(service.clone());
 
-    assert_eq!(authors(&core, &[&one, &two]), ["Autora", "Autora"]);
+    assert_eq!(
+        authors(&core, &[&one, &two]),
+        ["Autora, Desenho", "Autora, Desenho"]
+    );
     assert_eq!(service.asked(), ["Obra Longa"]);
 
     run(
@@ -108,7 +111,7 @@ fn chapters_of_one_series_ask_once_and_the_author_reaches_the_book() {
         },
     );
     let book = sandbox.books().join("Obra Longa - Capítulo 291 (RAW).epub");
-    assert_eq!(read_epub(&book).author, "Autora");
+    assert_eq!(read_epub(&book).author, "Autora, Desenho");
 }
 
 #[test]
@@ -154,6 +157,25 @@ fn the_well_known_work_wins_over_its_obscure_namesakes() {
 }
 
 #[test]
+fn the_franchise_creator_counts_only_when_nobody_else_signs() {
+    let cases = [
+        (
+            vec![("Original Creator", "Empresa"), ("Story & Art", "Mangaká")],
+            "Mangaká",
+        ),
+        (vec![("Original Creator", "Empresa")], "Empresa"),
+    ];
+    for (staff, expected) in cases {
+        let sandbox = Sandbox::new();
+        let chapter = source(&sandbox, "Obra Longa v01.cbz");
+        let media = [work("Obra Longa", 9, &staff)];
+        let core = sandbox.core().with_web(Service::answering(&media));
+
+        assert_eq!(authors(&core, &[&chapter]), [expected]);
+    }
+}
+
+#[test]
 fn without_an_answer_the_book_is_converted_all_the_same() {
     for answer in [Err("sem internet".into()), Ok("<html>".into())] {
         let sandbox = Sandbox::new();
@@ -193,7 +215,7 @@ fn a_book_without_a_name_is_not_searched_and_the_work_found_names_the_author() {
     let core = sandbox.core().with_web(service.clone());
 
     // O "[Fulana]" do nome é um palpite: vale o autor da obra reconhecida.
-    assert_eq!(authors(&core, &[&number, &tagged]), ["", "Autora"]);
+    assert_eq!(authors(&core, &[&number, &tagged]), ["", "Autora, Desenho"]);
     assert_eq!(service.asked(), ["Obra Longa"]);
 }
 
@@ -220,7 +242,7 @@ fn a_scan_group_is_not_the_author_and_does_not_hide_the_work() {
         let service = Service::answering(&[obra()]);
         let core = Sandbox::new().core().with_web(service.clone());
 
-        assert_eq!(authors(&core, &[&chapter]), ["Autora"], "{name}");
+        assert_eq!(authors(&core, &[&chapter]), ["Autora, Desenho"], "{name}");
         assert_eq!(service.asked(), ["Obra Longa"], "{name}");
     }
 }

@@ -63,3 +63,62 @@ jobs:
           path: target/release/bundle/nsis/Tanko_*-setup.exe
           if-no-files-found: error
           retention-days: 14
+
+  app-linux:
+    name: App no Linux
+    # A distribuição mais antiga disponível: o programa só roda em glibc igual ou mais nova.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - name: Instalar as dependências do Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xvfb
+      - run: npm ci
+      - name: Gerar os pacotes
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/gerar-app.sh
+      - name: Testar os pacotes
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/testar-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-linux
+          path: target/release/pacotes/*
+          if-no-files-found: error
+          retention-days: 14
+
+  app-macos:
+    name: App no macOS
+    # Minutos de macOS custam caro: só na main e nas releases.
+    if: inputs.versao != '' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-9vh5qw'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test -p tanko-core
+      - run: npm ci
+      - name: Gerar o app universal
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/gerar-app.sh --target universal-apple-darwin
+      - name: Testar o app
+        run: ./.github/scripts/testar-macos.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-macos
+          path: target/universal-apple-darwin/release/pacotes/*
+          if-no-files-found: error
+          retention-days: 14

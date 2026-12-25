@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tankō
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories={{categories}}
+StartupWMClass={{exec}}
+Terminal=false

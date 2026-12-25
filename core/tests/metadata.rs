@@ -8,7 +8,9 @@ use std::path::Path;
 use support::{
     Book, Sandbox, add, convert_queue, image, jpeg, read_azw3, read_epub, read_mobi, run,
 };
-use tanko_core::{Adjustments, Command, Core, Details, Event, Format, Info, ReadingDirection};
+use tanko_core::{
+    Adjustments, Command, Core, CoverChoice, Details, Event, Format, Info, ReadingDirection,
+};
 
 type Read = fn(&Path) -> Book;
 
@@ -336,7 +338,9 @@ fn the_cover_can_be_another_image_of_the_source() {
             &core,
             Command::SetCover {
                 id: 1,
-                image: chosen.clone(),
+                cover: CoverChoice::Page {
+                    image: images[2].key.clone(),
+                },
             },
         );
         assert_eq!(edited(&events).cover, chosen);
@@ -397,7 +401,9 @@ fn a_cover_that_left_the_source_gives_way_to_the_first_image() {
         &core,
         Command::SetCover {
             id: 1,
-            image: Some("2.jpg".into()),
+            cover: CoverChoice::Page {
+                image: "2.jpg".into(),
+            },
         },
     );
     sandbox.cbz("a.cbz", &[("1.jpg", jpeg(40))]);
@@ -424,7 +430,9 @@ fn loose_images_with_the_same_name_can_each_be_the_cover() {
         &core,
         Command::SetCover {
             id: 1,
-            image: Some(images[1].key.clone()),
+            cover: CoverChoice::Page {
+                image: images[1].key.clone(),
+            },
         },
     );
     convert_queue(&core);
@@ -449,7 +457,9 @@ fn thumbnails_show_the_image_as_a_cover() {
             &core,
             Command::Thumbnail {
                 id: 1,
-                image: image.map(String::from),
+                cover: image.map(|image| CoverChoice::Page {
+                    image: image.into(),
+                }),
             },
         );
         let [Event::Thumbnail { jpeg, .. }] = &events[..] else {

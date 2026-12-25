@@ -81,6 +81,9 @@ pub struct Book<'a> {
     pub details: &'a Details,
     /// A chave da imagem escolhida para a Capa; `None` é a primeira.
     pub cover: Option<&'a str>,
+    /// A imagem de fora da Fonte que vale como Capa. Se não abrir, vale a da
+    /// Fonte.
+    pub external_cover: Option<&'a Path>,
 }
 
 /// `None` se o usuário pulou o Livro porque o arquivo já existia.
@@ -209,7 +212,12 @@ pub fn make(
     if !skip_corrupt && !missing.is_empty() {
         return Err(Error::CorruptImages { names: missing });
     }
-    if let Some(cover) = chosen_cover.or(first_cover) {
+    let external_cover = book
+        .external_cover
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|data| render("Capa", data, page::Shows::External).ok())
+        .and_then(|views| views.into_iter().next());
+    if let Some(cover) = external_cover.or(chosen_cover).or(first_cover) {
         cover.jpeg.hash(&mut hash);
         epub.cover(cover.jpeg);
     }

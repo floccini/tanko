@@ -27,7 +27,7 @@ Um dos arquivos em que um Livro é dividido por ser grande demais para o Destino
 _Avoid_: Volume, capítulo, split
 
 **Capa**:
-A imagem que representa o Livro na biblioteca do Kindle; por padrão, a primeira imagem da Fonte.
+A imagem que representa o Livro na biblioteca do Kindle; por padrão, a capa do volume achada na internet ou, sem ela, a primeira imagem da Fonte.
 _Avoid_: Thumbnail, miniatura
 
 **Página**:

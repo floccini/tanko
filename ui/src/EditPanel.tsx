@@ -2,10 +2,11 @@ import { Button } from "@base-ui/react/button";
 import { Dialog } from "@base-ui/react/dialog";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
+import { open } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
-import { listImages, type Details, type ImageRef } from "./core";
+import { listImages, type CoverChoice, type Details, type ImageRef } from "./core";
 import { Cover } from "./Cover";
 import { PartList } from "./PartList";
 import { texts } from "./i18n/pt-BR";
@@ -19,7 +20,7 @@ type Props = {
   onSave: (
     details: Details | null,
     order: number[] | null,
-    cover: { image: string | null } | null,
+    cover: CoverChoice | null,
   ) => void;
   onClose: () => void;
 };
@@ -34,7 +35,11 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
   // `undefined` enquanto não for digitado: a busca pode preenchê-lo com o painel aberto.
   const [typedAuthor, setAuthor] = useState<string>();
   const author = typedAuthor ?? book.author;
-  const [cover, setCover] = useState(book.cover);
+  // `undefined` enquanto não for escolhida: a capa da internet pode chegar com
+  // o painel aberto.
+  const [picked, setPicked] = useState<CoverChoice>();
+  // O arquivo escolhido neste painel, que ainda não foi salvo.
+  const [file, setFile] = useState<CoverChoice | null>(null);
   // `null` é uma Fonte que não pôde ser lida.
   const [images, setImages] = useState<ImageRef[] | null>();
   const [parts, setParts] = useState(book.parts);
@@ -61,7 +66,7 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
     onSave(
       changed ? details : null,
       reordered ? parts.map((part) => part.id) : null,
-      cover !== book.cover ? { image: cover } : null,
+      chosen && JSON.stringify(chosen) !== JSON.stringify(current) ? chosen : null,
     );
   }
 
@@ -70,8 +75,44 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
   const position = (key: string) => parts.findIndex((part) => key.startsWith(`${part.id}/`));
   const ordered = images?.toSorted((a, b) => position(a.key) - position(b.key));
 
-  // Uma Capa que saiu da Fonte vale como a primeira, igual à conversão.
-  const selected = ordered?.find((image) => image.key === cover) ?? ordered?.[0];
+  // A opção marcada. Uma imagem que saiu da Fonte vale como a primeira, igual à
+  // conversão.
+  const inSource = (key: string) => ordered?.find((image) => image.key === key)?.key;
+  const fallback = book.webCover !== null ? "web" : ordered && `page:${ordered[0]?.key}`;
+  const current: CoverChoice | undefined =
+    book.ownCover !== null
+      ? { from: "file", path: "" }
+      : book.cover !== null && inSource(book.cover)
+        ? { from: "page", image: book.cover }
+        : { from: "automatic" };
+  // Sem capa da internet, a primeira imagem é o padrão, e não uma escolha.
+  const chosen: CoverChoice | undefined =
+    picked?.from === "page" && book.webCover === null && picked.image === ordered?.[0]?.key
+      ? { from: "automatic" }
+      : picked;
+  const shown = chosen ?? current;
+  const selected =
+    shown.from === "file"
+      ? "file"
+      : shown.from === "page"
+        ? `page:${shown.image}`
+        : fallback;
+  function pick(value: string) {
+    if (value === "web") setPicked({ from: "automatic" });
+    else if (value === "file") setPicked(file ?? undefined);
+    else setPicked({ from: "page", image: value.slice("page:".length) });
+  }
+
+  async function chooseImage() {
+    const path = await open({
+      title: texts.edit.imageDialogTitle,
+      filters: [{ name: texts.edit.images, extensions: ["jpg", "jpeg", "png", "webp"] }],
+    });
+    if (!path) return;
+    const found: CoverChoice = { from: "file", path };
+    setFile(found);
+    setPicked(found);
+  }
 
   return (
     <Dialog.Root open modal={false} disablePointerDismissal onOpenChange={(open) => !open && onClose()}>
@@ -148,32 +189,55 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
                 <p className="text-sm text-danger">{texts.edit.noImages}</p>
               )}
               {images === undefined && <p className="text-sm text-muted">{texts.edit.loading}</p>}
-              {ordered && (
-                <RadioGroup
-                  aria-labelledby={coverLabel}
-                  className="grid grid-cols-3 gap-2"
-                  value={selected?.key}
-                  // A primeira imagem é o padrão, e não uma escolha.
-                  onValueChange={(key) => setCover(key === ordered[0]?.key ? null : String(key))}
-                >
-                  {ordered.map((image, index) => (
-                    <Radio.Root
-                      key={image.key}
-                      value={image.key}
-                      aria-label={texts.edit.image(index + 1, image.name)}
-                      title={image.name}
-                      className="flex cursor-pointer flex-col items-center gap-1 rounded-md border-2 border-transparent p-1 text-xs text-muted hover:border-line data-[checked]:border-accent data-[checked]:font-semibold data-[checked]:text-ink"
-                    >
-                      <Cover
-                        id={book.id}
-                        image={image.key}
-                        version={version}
-                        className="aspect-[3/4] w-full"
-                      />
-                      {index + 1}
-                    </Radio.Root>
-                  ))}
-                </RadioGroup>
+              <Button className={`${quiet} self-start`} onClick={chooseImage}>
+                {texts.edit.chooseImage}
+              </Button>
+              <RadioGroup
+                aria-labelledby={coverLabel}
+                className="grid grid-cols-3 gap-2"
+                value={selected ?? null}
+                onValueChange={(value) => pick(String(value))}
+              >
+                {book.webCover !== null && (
+                  <Option value="web" label={texts.edit.webCover} caption={texts.edit.web}>
+                    <Cover
+                      id={book.id}
+                      choice={{ from: "automatic" }}
+                      version={book.webCover}
+                      className="aspect-[3/4] w-full"
+                    />
+                  </Option>
+                )}
+                {(file || book.ownCover !== null) && (
+                  <Option value="file" label={texts.edit.ownCover} caption={texts.edit.own}>
+                    <Cover
+                      id={book.id}
+                      // Sem arquivo novo, é a Capa atual.
+                      choice={file}
+                      version={book.ownCover ?? ""}
+                      className="aspect-[3/4] w-full"
+                    />
+                  </Option>
+                )}
+                {ordered?.map((image, index) => (
+                  <Option
+                    key={image.key}
+                    value={`page:${image.key}`}
+                    label={texts.edit.image(index + 1, image.name)}
+                    title={image.name}
+                    caption={index + 1}
+                  >
+                    <Cover
+                      id={book.id}
+                      choice={{ from: "page", image: image.key }}
+                      version={version}
+                      className="aspect-[3/4] w-full"
+                    />
+                  </Option>
+                ))}
+              </RadioGroup>
+              {book.webCover !== null && (
+                <p className="text-sm text-muted">{texts.edit.webCredit}</p>
               )}
             </div>
             <div className="flex justify-end gap-2 border-t border-line p-3">
@@ -188,6 +252,29 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+type OptionProps = {
+  value: string;
+  label: string;
+  title?: string;
+  caption: React.ReactNode;
+  children: React.ReactNode;
+};
+
+/** Uma opção de Capa: a miniatura e o que ela é. */
+function Option({ value, label, title, caption, children }: OptionProps) {
+  return (
+    <Radio.Root
+      value={value}
+      aria-label={label}
+      title={title ?? label}
+      className="flex cursor-pointer flex-col items-center gap-1 rounded-md border-2 border-transparent p-1 text-xs text-muted hover:border-line data-[checked]:border-accent data-[checked]:font-semibold data-[checked]:text-ink"
+    >
+      {children}
+      {caption}
+    </Radio.Root>
   );
 }
 

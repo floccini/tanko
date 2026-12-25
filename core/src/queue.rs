@@ -19,9 +19,16 @@ pub struct Entry {
     /// Se o usuário corrigiu os dados: eles não são mais relidos da Fonte.
     #[serde(default)]
     pub edited: bool,
-    /// A imagem escolhida para a Capa; `None` é a primeira.
+    /// A imagem da Fonte escolhida para a Capa.
     #[serde(default)]
     pub cover: Option<String>,
+    /// A cópia da imagem do usuário escolhida para a Capa.
+    #[serde(default)]
+    pub own_cover: Option<String>,
+    /// A cópia da capa da internet. Vale se o usuário não escolheu outra; sem
+    /// nenhuma, a Capa é a primeira imagem.
+    #[serde(default)]
+    pub web_cover: Option<String>,
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
@@ -42,6 +49,8 @@ impl Entry {
             name: self.details.name(),
             details: self.details.clone(),
             cover: self.cover.clone(),
+            own_cover: self.own_cover.clone(),
+            web_cover: self.web_cover.clone(),
             parts: match &self.source {
                 Source::Joined(parts) => parts
                     .iter()
@@ -54,6 +63,12 @@ impl Entry {
                 _ => Vec::new(),
             },
         }
+    }
+
+    /// A cópia que serve de Capa no lugar de uma imagem da Fonte.
+    pub fn external_cover(&self) -> Option<&str> {
+        let web = self.web_cover.as_ref().filter(|_| self.cover.is_none());
+        self.own_cover.as_ref().or(web).map(String::as_str)
     }
 
     /// Põe as Fontes de uma Junção na ordem pedida. Uma lista que não traz
@@ -79,6 +94,8 @@ impl Entry {
                 details: self.details.clone(),
                 edited: self.edited,
                 cover: self.cover.clone(),
+                own_cover: self.own_cover.clone(),
+                web_cover: self.web_cover.clone(),
             }],
         }
     }
@@ -90,6 +107,8 @@ impl Entry {
             details,
             edited: false,
             cover: None,
+            own_cover: None,
+            web_cover: None,
             book: None,
             missing: Vec::new(),
             send_to_kindle: None,
@@ -123,6 +142,8 @@ pub struct Next {
     pub source: Source,
     pub details: Details,
     pub cover: Option<String>,
+    /// Ver [`Entry::external_cover`].
+    pub external_cover: Option<String>,
     pub format: Format,
     pub skip_corrupt: bool,
 }
@@ -197,6 +218,7 @@ impl Queue {
             return Some(Located::Duplicate);
         }
         entry.source = source.clone();
+        entry.web_cover = None;
         if !entry.edited {
             entry.details = details;
         }
@@ -223,12 +245,14 @@ impl Queue {
             Source::Joined(_) => key.clone(),
             _ => source::part_key(first.id, key),
         });
+        let own_cover = first.own_cover.clone();
         let replaces: Vec<BookId> = chosen.iter().map(|e| e.id).collect();
         let parts: Vec<source::Part> = chosen.iter().flat_map(|e| e.parts()).collect();
         let details = Details::joined(&parts);
         self.last_id += 1;
         let entry = Entry {
             cover,
+            own_cover,
             ..Entry::waiting(self.last_id, Source::Joined(parts), details)
         };
         self.entries.retain(|e| !replaces.contains(&e.id));
@@ -254,6 +278,8 @@ impl Queue {
             .map(|part| Entry {
                 edited: part.edited,
                 cover: part.cover,
+                own_cover: part.own_cover,
+                web_cover: part.web_cover,
                 ..Entry::waiting(part.id, part.source, part.details)
             })
             .collect();
@@ -337,6 +363,7 @@ impl Queue {
                     source: entry.source.clone(),
                     details: entry.details.clone(),
                     cover: entry.cover.clone(),
+                    external_cover: entry.external_cover().map(str::to_string),
                     format: job.format,
                     skip_corrupt: job.skip_corrupt,
                 };
@@ -346,6 +373,12 @@ impl Queue {
         }
         self.run = None;
         None
+    }
+
+    /// O Livro que [`Self::next`] vai começar.
+    pub fn upcoming(&self) -> Option<BookId> {
+        let jobs = self.run.as_ref()?.iter();
+        jobs.map(|job| job.id).find(|&id| self.is_pending(id))
     }
 
     pub fn is_running(&self) -> bool {

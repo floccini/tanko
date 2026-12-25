@@ -284,13 +284,16 @@ impl Queue {
         self.current != Some(id) && self.entries.iter().any(|e| e.id == id && e.book.is_none())
     }
 
-    /// Abre uma conversão com tudo o que ainda não ficou pronto. `false` se já
-    /// há uma em andamento.
-    pub fn run_pending(&mut self, format: Format) -> bool {
+    /// Abre uma conversão com o que ainda não ficou pronto: tudo, ou só os
+    /// Livros `only`. `false` se já há uma em andamento.
+    pub fn run_pending(&mut self, format: Format, only: Option<&[BookId]>) -> bool {
         if self.run.is_some() {
             return false;
         }
-        let pending = self.entries.iter().filter(|e| e.book.is_none());
+        let pending = self
+            .entries
+            .iter()
+            .filter(|e| e.book.is_none() && only.is_none_or(|ids| ids.contains(&e.id)));
         self.run = Some(
             pending
                 .map(|e| Job {

@@ -480,9 +480,21 @@ export function App() {
           <Button
             className={`${primary} ml-auto`}
             disabled={!format || pending.length === 0 || converting || saving}
-            onClick={() => format && void convert({ type: "convertQueue", format })}
+            // Com Livros marcados, só eles; sem nenhum, a Fila inteira.
+            onClick={() =>
+              format &&
+              void convert(
+                chosen.length > 0
+                  ? { type: "convertSelected", ids: chosen, format }
+                  : { type: "convertQueue", format },
+              )
+            }
           >
-            {converting ? texts.converting : texts.convert}
+            {converting
+              ? texts.converting
+              : chosen.length > 0
+                ? texts.join.convert(chosen.length)
+                : texts.convert}
           </Button>
         </div>
         <UpdateNotice />

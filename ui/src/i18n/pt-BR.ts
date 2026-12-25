@@ -101,9 +101,10 @@ export const texts = {
   convertAnyway: "Converter mesmo assim",
   volume: (volume: number) => `Volume ${volume}`,
   join: {
-    select: (name: string) => `Selecionar “${name}” para juntar`,
+    select: (name: string) => `Selecionar “${name}”`,
     button: (count: number) => `Juntar ${count} Livros`,
     selectAll: "Selecionar todos",
+    convert: (count: number) => (count === 1 ? "Converter 1 Livro" : `Converter ${count} Livros`),
     hint: "Marque dois ou mais Livros para juntar em um só.",
     label: (count: number) => `Junção de ${count} Fontes`,
     undo: "Desfazer Junção",

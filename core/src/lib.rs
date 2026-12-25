@@ -108,6 +108,8 @@ pub enum Command {
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
     ConvertQueue { format: Format },
+    /// Como [`Command::ConvertQueue`], só com os Livros pedidos, na ordem da Fila.
+    ConvertSelected { ids: Vec<BookId>, format: Format },
     /// Converte um Livro da Fila sem as imagens corrompidas, no Formato
     /// pedido. Havendo uma conversão em andamento, ele entra no fim dela.
     ConvertAnyway { id: BookId, format: Format },
@@ -502,7 +504,13 @@ impl Core {
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::Thumbnail { id, image } => self.thumbnail(id, image, &mut on_event),
             Command::ConvertQueue { format } => {
-                let ours = self.queue().run_pending(format);
+                let ours = self.queue().run_pending(format, None);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::ConvertSelected { ids, format } => {
+                let ours = self.queue().run_pending(format, Some(&ids));
                 if ours {
                     self.run(&mut on_event);
                 }

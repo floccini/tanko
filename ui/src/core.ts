@@ -70,6 +70,7 @@ export type CoreCommand =
   | { type: "locate"; id: number; sources: string[] }
   | { type: "convertAnyway"; id: number; format: Format }
   | { type: "convertQueue"; format: Format }
+  | { type: "convertSelected"; ids: number[]; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
   | { type: "setReadingDirection"; direction: ReadingDirection }

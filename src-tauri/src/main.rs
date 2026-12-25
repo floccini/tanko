@@ -28,7 +28,9 @@ async fn execute(
     let core = Arc::clone(&core);
     let _converting = matches!(
         command,
-        Command::ConvertQueue { .. } | Command::ConvertAnyway { .. }
+        Command::ConvertQueue { .. }
+            | Command::ConvertSelected { .. }
+            | Command::ConvertAnyway { .. }
     )
     .then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.

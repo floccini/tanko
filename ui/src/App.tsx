@@ -34,6 +34,8 @@ import { checkbox, primary, quiet } from "./styles";
 import { UpdateNotice } from "./UpdateNotice";
 
 const formats: Format[] = ["mobi", "azw3", "epub"];
+/** Onde a tela lembra se o usuário recolheu os Concluídos. */
+const doneCollapsed = "tanko.doneCollapsed";
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -60,6 +62,16 @@ export function App() {
 
   const [editing, setEditing] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
+
+  // Ao fim de uma conversão, os Concluídos aparecem mesmo que ainda haja uma
+  // Fila comprida acima deles.
+  const doneList = useRef<HTMLDivElement>(null);
+  const [doneOpen, setDoneOpen] = useState(() => localStorage.getItem(doneCollapsed) === null);
+  useEffect(() => {
+    if (!converting && summary.done > 0) {
+      doneList.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [converting, summary.done]);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
@@ -226,6 +238,9 @@ export function App() {
       if (event.type === "completed" || event.type === "failed" || event.type === "skipped") {
         const key = step[event.type];
         setSummary((s) => ({ ...s, [key]: s[key] + 1 }));
+        // Recolhidos ou não, o que acabou de ficar pronto aparece. A escolha
+        // guardada é só a que o usuário fez.
+        if (event.type === "completed") setDoneOpen(true);
       }
     });
     running.current -= 1;
@@ -306,7 +321,8 @@ export function App() {
 
   // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
   const pending = books.filter((b) => b.state.step !== "done");
-  const finished = books.filter((b) => b.state.step === "done");
+  // O que acabou de ficar pronto vem primeiro.
+  const finished = books.filter((b) => b.state.step === "done").reverse();
   // Com um Livro só não há o que juntar. Os que sumiram ou estão sendo
   // convertidos ficam de fora.
   const candidates = pending.filter(
@@ -322,11 +338,11 @@ export function App() {
   return (
     <main className="flex h-full flex-col gap-4 overflow-auto p-6">
       <section
-        className={`flex min-h-44 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+        className={`flex min-h-72 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
           dragging ? "border-accent" : "border-line"
         }`}
       >
-        {pending.length === 0 ? (
+        {books.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto text-center">
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
@@ -343,7 +359,7 @@ export function App() {
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
+              <h1 className="font-semibold">{pending.length > 0 ? texts.queue(pending.length) : texts.emptyQueue}</h1>
               <div className="flex flex-wrap gap-2">
                 {chosen.length > 1 && (
                   <Button className={quiet} onClick={() => join(chosen)}>
@@ -379,20 +395,27 @@ export function App() {
               </label>
             )}
             {chosen.length === 1 && <p className="text-sm text-muted">{texts.join.hint}</p>}
-            <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
-              {pending.map(row)}
-            </ul>
+            <div className="relative flex min-h-0 flex-1 basis-0 flex-col gap-4 overflow-auto">
+              {pending.length > 0 && <ul className="flex flex-col gap-2">{pending.map(row)}</ul>}
+              {finished.length > 0 && (
+                <DoneBooks
+                  ref={doneList}
+                  count={finished.length}
+                  open={doneOpen}
+                  onOpenChange={(open) => {
+                    setDoneOpen(open);
+                    if (open) localStorage.removeItem(doneCollapsed);
+                    else localStorage.setItem(doneCollapsed, "1");
+                  }}
+                  onClear={() => void send({ type: "clearDone" })}
+                >
+                  {finished.map(row)}
+                </DoneBooks>
+              )}
+            </div>
           </>
         )}
       </section>
-
-      {finished.length > 0 && (
-        <div className="flex max-h-64 shrink-0 flex-col">
-          <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
-            {finished.map(row)}
-          </DoneBooks>
-        </div>
-      )}
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}

@@ -73,6 +73,7 @@ export const texts = {
   },
   sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
+  emptyQueue: "Fila vazia",
   states: {
     waiting: "Na Fila",
     converting: "Convertendo…",

@@ -7,6 +7,7 @@ import {
   CircleSlash,
   Clock,
   ExternalLink,
+  Eye,
   LoaderCircle,
   Pencil,
   TriangleAlert,
@@ -144,6 +145,7 @@ type Props = {
   onSelect: (selected: boolean) => void;
   onUnjoin: () => void;
   onEdit: () => void;
+  onPreview: () => void;
   onRemove: () => void;
   onLocate: (folder: boolean) => void;
   onShow: () => void;
@@ -161,6 +163,7 @@ export function BookRow({
   onSelect,
   onUnjoin,
   onEdit,
+  onPreview,
   onRemove,
   onLocate,
   onShow,
@@ -289,6 +292,16 @@ export function BookRow({
           </div>
         )}
       </div>
+      {editable && (
+        <Button
+          className={iconButton}
+          aria-label={texts.preview.open(book.name)}
+          title={texts.preview.open(book.name)}
+          onClick={onPreview}
+        >
+          <Eye aria-hidden className="mx-auto size-4" />
+        </Button>
+      )}
       {editable && (
         <Button
           className={iconButton}

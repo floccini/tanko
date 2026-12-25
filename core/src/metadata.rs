@@ -256,7 +256,8 @@ fn decode(data: &[u8]) -> Option<String> {
 
 /// `[Autor] Obra` diz o autor; o resto é lido como um nome sem ele.
 fn from_name(stem: &str) -> Details {
-    let stem = without_site(stem);
+    let stem = with_apostrophes(without_site(stem));
+    let stem = stem.as_str();
     let tagged = stem
         .strip_prefix('[')
         .and_then(|rest| rest.split_once(']'))
@@ -271,6 +272,26 @@ fn from_name(stem: &str) -> Details {
         },
         None => without_author(stem),
     }
+}
+
+/// Há downloads e sistemas que trocam o apóstrofo por "_", como em
+/// "JoJo_s" ou "Don_t", e com ele a obra não é achada. Um "_" em outro lugar
+/// fica como está: costuma ser um espaço.
+fn with_apostrophes(stem: &str) -> String {
+    let mut chars: Vec<char> = stem.chars().collect();
+    for i in 1..chars.len() {
+        let before = chars[i - 1];
+        let ends_word = chars.get(i + 2).is_none_or(|c| !c.is_alphanumeric());
+        let contraction = match chars.get(i + 1) {
+            Some('s') => before.is_alphabetic(),
+            Some('t') => before == 'n',
+            _ => false,
+        };
+        if chars[i] == '_' && contraction && ends_word {
+            chars[i] = '\'';
+        }
+    }
+    chars.into_iter().collect()
 }
 
 /// Os finais que fazem de um começo como "Site.info_" o endereço de um site.

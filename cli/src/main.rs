@@ -102,6 +102,9 @@ fn main() -> ExitCode {
         | Event::CoverSearch { .. }
         | Event::PreviewFailed { .. }
         | Event::EpubEstimate { .. }
+        | Event::Preview { .. }
+        | Event::ImagePreviewFailed { .. }
+        | Event::Measuring { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }

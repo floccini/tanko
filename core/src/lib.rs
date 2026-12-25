@@ -83,7 +83,18 @@ pub enum Command {
     /// Uma pasta com CBZ ou ZIP em qualquer nível não é um Livro: entra cada
     /// arquivo, cada subpasta só de imagens e, juntas, as imagens soltas ao lado
     /// dos arquivos, menos a arte chamada `cover`, `folder` ou `poster`.
-    Add { sources: Vec<PathBuf> },
+    ///
+    /// Com `join`, o que entrou já entra como uma Junção: responde também com
+    /// [`Event::Joined`].
+    Add {
+        sources: Vec<PathBuf>,
+        #[serde(default)]
+        join: bool,
+    },
+    /// Diz quais das Fontes são pastas que dariam dois ou mais Livros, sem pôr
+    /// nada na Fila, para o usuário escolher se junta. Responde com
+    /// [`Event::Inspected`] e depois com um [`Event::ShelfCover`] por Livro.
+    Inspect { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
     /// convertido. Nenhum arquivo é apagado.
     Remove { id: BookId },
@@ -185,6 +196,18 @@ pub enum CoverChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
+    /// As pastas com vários Livros, na resposta a [`Command::Inspect`].
+    Inspected {
+        folders: Vec<Shelf>,
+    },
+    /// A imagem de um dos Livros de uma pasta: um JPEG pequeno, em base64, ou
+    /// nada se ela não pôde ser lida.
+    ShelfCover {
+        folder: PathBuf,
+        /// A posição em [`Shelf::books`].
+        book: usize,
+        jpeg: Option<String>,
+    },
     /// Também emitido quando a Fonte já esperava na Fila, com o mesmo `id`.
     Added {
         id: BookId,
@@ -345,6 +368,25 @@ pub enum Event {
     SettingsNotSaved {
         error: Error,
     },
+}
+
+/// Uma pasta que daria vários Livros.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shelf {
+    pub folder: PathBuf,
+    /// Os nomes dos Livros, um por Fonte, na ordem em que entrariam na Fila.
+    pub books: Vec<String>,
+    /// O que a Junção deles seria.
+    pub joined: ShelfJoin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfJoin {
+    /// O nome com que o Livro apareceria no Kindle.
+    pub name: String,
+    /// Os Capítulos, em ordem de leitura, pela posição em [`Shelf::books`].
+    /// A Capa é a do primeiro.
+    pub chapters: Vec<usize>,
 }
 
 /// O que se sabe de um Livro antes de convertê-lo.
@@ -758,12 +800,12 @@ impl Core {
     pub fn execute(&self, command: Command, mut on_event: impl FnMut(Event)) {
         match command {
             Command::Restore => self.restore(&mut on_event),
-            Command::Add { mut sources } => {
+            Command::Add { sources, join } => {
                 let mut added = Vec::new();
-                sources.sort_by(|a, b| {
-                    natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
-                });
-                for source in Source::group(sources).into_iter().flat_map(Source::unpack) {
+                for source in Source::group(sorted(sources))
+                    .into_iter()
+                    .flat_map(Source::unpack)
+                {
                     // Fora da trava: ler a Fonte pode demorar.
                     let details = Details::read(&source);
                     let (entry, saved) = self.change(|queue| queue.add(&source, details));
@@ -774,6 +816,10 @@ impl Core {
                         info: entry.info(),
                     });
                     report(saved, &mut on_event);
+                }
+                // Com um Livro só não há o que juntar.
+                if join && let Some(id) = self.join(&added, &mut on_event) {
+                    added = vec![id];
                 }
                 // Depois de todos aparecerem: a internet pode demorar.
                 self.search_online(&added, &mut on_event);
@@ -827,19 +873,9 @@ impl Core {
                 }
             }
             Command::SetCover { id, cover } => self.set_cover(id, cover, &mut on_event),
+            Command::Inspect { sources } => self.inspect(sources, &mut on_event),
             Command::Join { ids } => {
-                let (joined, saved) = self.change(|queue| queue.join(&ids));
-                let id = joined.map(|(entry, replaces)| {
-                    on_event(Event::Joined {
-                        id: entry.id,
-                        replaces,
-                        source: entry.source.path().to_path_buf(),
-                        info: entry.info(),
-                    });
-                    entry.id
-                });
-                report(saved, &mut on_event);
-                if let Some(id) = id {
+                if let Some(id) = self.join(&ids, &mut on_event) {
                     self.search_online(&[id], &mut on_event);
                 }
             }
@@ -972,6 +1008,68 @@ impl Core {
         }
     }
 
+    /// A Junção dos Livros pedidos; `None` se não há o que juntar.
+    fn join(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) -> Option<BookId> {
+        let (joined, saved) = self.change(|queue| queue.join(ids));
+        let id = joined.map(|(entry, replaces)| {
+            on_event(Event::Joined {
+                id: entry.id,
+                replaces,
+                source: entry.source.path().to_path_buf(),
+                info: entry.info(),
+            });
+            entry.id
+        });
+        report(saved, on_event);
+        id
+    }
+
+    fn inspect(&self, sources: Vec<PathBuf>, on_event: &mut dyn FnMut(Event)) {
+        let mut folders = Vec::new();
+        let mut covers = Vec::new();
+        for path in sorted(sources) {
+            if !path.is_dir() {
+                continue;
+            }
+            let sources = Source::Path(path.clone()).unpack();
+            if sources.len() < 2 {
+                continue;
+            }
+            // Os ids só distinguem as Fontes entre si: nada entra na Fila.
+            let parts: Vec<source::Part> = (0..)
+                .zip(&sources)
+                .map(|(id, source)| {
+                    queue::Entry::waiting(id, source.clone(), Details::read(source))
+                })
+                .flat_map(|entry| entry.parts())
+                .collect();
+            let mut joined = parts.clone();
+            queue::reading_order(&mut joined, |part| &part.source);
+            folders.push(Shelf {
+                folder: path.clone(),
+                books: parts.iter().map(|part| part.details.name()).collect(),
+                joined: ShelfJoin {
+                    name: Details::joined(&joined).name(),
+                    chapters: joined.iter().map(|part| part.id as usize).collect(),
+                },
+            });
+            covers.push((path, sources));
+        }
+        on_event(Event::Inspected { folders });
+        // Os nomes já estão na tela: as imagens chegam uma a uma.
+        let direction = settings::load(&self.folders.data).reading_direction;
+        for (folder, sources) in covers {
+            for (book, source) in sources.iter().enumerate() {
+                let jpeg = preview(|| page_thumbnail(&mut Pages::open(source)?, 0, direction));
+                on_event(Event::ShelfCover {
+                    folder: folder.clone(),
+                    book,
+                    jpeg: jpeg.ok().map(|jpeg| BASE64.encode(jpeg)),
+                });
+            }
+        }
+    }
+
     fn unjoin(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
         let (entries, saved) = self.change(|queue| queue.unjoin(id));
         if let Some(entries) = entries {
@@ -1042,10 +1140,7 @@ impl Core {
             if matches!(asked, Some(CoverChoice::Page { .. })) && found.is_none() {
                 return Err(Error::SourceNotFound);
             }
-            let (name, data) = pages.read(found.unwrap_or(0))?;
-            // Só a imagem em paisagem pede saber como é o resto do livro.
-            let whole = page::is_landscape(&data) && book::is_landscape_book(&mut pages);
-            page::thumbnail(&name, &data, (!whole).then_some(direction))
+            page_thumbnail(&mut pages, found.unwrap_or(0), direction)
         });
         on_event(match jpeg {
             Ok(jpeg) => Event::Thumbnail {
@@ -1549,6 +1644,28 @@ impl Core {
 }
 
 /// Um pânico ao ler uma Fonte estranha é falha só desta prévia.
+/// A miniatura de uma imagem da Fonte como ficaria de Capa.
+fn page_thumbnail(
+    pages: &mut Pages,
+    page: usize,
+    direction: ReadingDirection,
+) -> Result<Vec<u8>, Error> {
+    // Uma Fonte sem imagens não tem o que mostrar.
+    if pages.len() == 0 {
+        return Err(Error::SourceNotFound);
+    }
+    let (name, data) = pages.read(page)?;
+    // Só a imagem em paisagem pede saber como é o resto do livro.
+    let whole = page::is_landscape(&data) && book::is_landscape_book(pages);
+    page::thumbnail(&name, &data, (!whole).then_some(direction))
+}
+
+/// Os caminhos de um gesto em ordem natural.
+fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort_by(|a, b| natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy()));
+    paths
+}
+
 fn preview<T>(read: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Error::UnsupportedSource))
 }

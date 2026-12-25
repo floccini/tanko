@@ -76,10 +76,20 @@ export type CoverChoice =
 
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
+/** Uma pasta que daria vários Livros. */
+export type Shelf = {
+  folder: string;
+  /** Os nomes dos Livros, na ordem em que entrariam na Fila. */
+  books: string[];
+  /** A Junção deles; os Capítulos são posições em `books`. */
+  joined: { name: string; chapters: number[] };
+};
+
 export type CoreCommand =
   | { type: "restore" | "clearDone" | "detectKindle" }
   | { type: "sendByCable"; ids: number[] }
-  | { type: "add"; sources: string[] }
+  | { type: "add"; sources: string[]; join?: boolean }
+  | { type: "inspect"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
   | { type: "setCover"; id: number; cover: CoverChoice }
   | { type: "join"; ids: number[] }
@@ -146,6 +156,8 @@ export type CableEvent =
 export type CoreEvent =
   | BookEvent
   | CableEvent
+  | { type: "inspected"; folders: Shelf[] }
+  | { type: "shelfCover"; folder: string; book: number; jpeg: string | null }
   | { type: "kindle"; connected: boolean }
   | { type: "deviceConflict"; id: number; book: string }
   | PreviewEvent

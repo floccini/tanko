@@ -190,6 +190,7 @@ fn the_estimate_does_not_wait_for_the_online_search() {
             core.execute(
                 Command::Add {
                     sources: vec![source],
+                    join: false,
                 },
                 |event| {
                     if let Event::Added { id, .. } = event {

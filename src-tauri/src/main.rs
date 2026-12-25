@@ -7,7 +7,7 @@ mod update;
 
 use std::{path::PathBuf, sync::Arc};
 
-use tanko_core::{Command, Core, Event, Folders, Internet};
+use tanko_core::{Command, Core, Event, Folders, Internet, Mounted};
 use tauri::{Manager, RunEvent, State, ipc::Channel};
 use update::Updates;
 
@@ -31,6 +31,7 @@ async fn execute(
         Command::ConvertQueue { .. }
             | Command::ConvertSelected { .. }
             | Command::ConvertAnyway { .. }
+            | Command::SendByCable { .. }
     )
     .then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.
@@ -74,7 +75,7 @@ fn main() {
                 work: paths.app_cache_dir()?.join("trabalho"),
                 data: paths.app_data_dir()?,
             });
-            app.manage(Arc::new(core.with_web(Internet)));
+            app.manage(Arc::new(core.with_web(Internet).with_usb(Mounted)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

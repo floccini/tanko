@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     Choice, Details, DoublePages, Error, Folders, Format, ReadingDirection,
-    adjust::{Adjustments, Histogram},
+    adjust::{Adjustments, Histogram, Levels},
     converter::Converter,
     destination::{self, Destination},
     epub::EpubWriter,
@@ -175,6 +175,92 @@ pub fn estimate_epub(source: &Source, options: &Options) -> Result<u64, Error> {
     Ok(bytes * count as u64 / read)
 }
 
+/// Como as imagens de um Livro viram Páginas. A conversão e o preview passam
+/// por aqui, para mostrarem a mesma coisa.
+pub struct Treatment {
+    profile: &'static Profile,
+    adjustments: Adjustments,
+    levels: Option<Levels>,
+    direction: ReadingDirection,
+    double_pages: DoublePages,
+    /// A maioria das imagens é mais larga que alta.
+    landscape: bool,
+}
+
+impl Treatment {
+    /// Quantas imagens são medidas antes da primeira Página: o contraste vale
+    /// para o Livro inteiro, para sair igual em todas.
+    pub fn measures(pages: &Pages, options: &Options) -> usize {
+        if options.adjustments.contrast && options.profile.screen.is_some() {
+            pages.len()
+        } else {
+            0
+        }
+    }
+
+    /// Mede o Livro inteiro. `on_measured` recebe quantas imagens já foram e
+    /// devolve `false` para desistir.
+    pub fn of(
+        pages: &mut Pages,
+        options: &Options,
+        on_measured: &mut dyn FnMut(usize) -> bool,
+    ) -> Option<Self> {
+        let &Options {
+            profile,
+            adjustments,
+            direction,
+            double_pages,
+            ..
+        } = options;
+        let mut tones = Histogram::default();
+        for index in 0..Self::measures(pages, options) {
+            // O que não puder ser lido é recusado na hora de virar Página.
+            if let Ok((_, data)) = pages.read(index) {
+                page::measure(&data, profile, &adjustments, &mut tones);
+            }
+            if !on_measured(index + 1) {
+                return None;
+            }
+        }
+        let landscape = is_landscape_book(pages);
+        Some(Self {
+            profile,
+            adjustments,
+            levels: tones.levels(),
+            direction,
+            // Nele, a imagem em paisagem é girada, para encher a tela.
+            double_pages: if landscape {
+                DoublePages::Rotate
+            } else {
+                double_pages
+            },
+            landscape,
+        })
+    }
+
+    /// As Páginas de uma imagem da Fonte, na ordem de leitura.
+    pub fn pages(&self, name: &str, data: Vec<u8>) -> Result<Vec<page::Page>, Error> {
+        self.render(name, data, page::Shows::Pages(self.double_pages))
+    }
+
+    fn render(
+        &self,
+        name: &str,
+        data: Vec<u8>,
+        shows: page::Shows,
+    ) -> Result<Vec<page::Page>, Error> {
+        page::render(
+            name,
+            data,
+            self.profile,
+            &self.adjustments,
+            self.levels.as_ref(),
+            self.direction,
+            shows,
+        )
+    }
+}
+
 /// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,
@@ -187,11 +273,10 @@ pub fn make(
 ) -> Result<Option<Made>, Error> {
     let &Options {
         profile,
-        adjustments,
         format,
         direction,
-        double_pages,
         skip_corrupt,
+        ..
     } = options;
     let mut pages = Pages::open(book.source)?;
     let title = book.details.name();
@@ -216,47 +301,19 @@ pub fn make(
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
     let mut epub = EpubWriter::new(out, screen, direction)?;
-    // O contraste é medido no Livro inteiro antes da primeira Página, para
-    // sair igual em todas.
-    let measuring = if adjustments.contrast && profile.screen.is_some() {
-        pages.len()
-    } else {
-        0
-    };
+    let measuring = Treatment::measures(&pages, options);
     // Um passo por imagem medida, um por imagem da Fonte convertida e um para
     // gravar o Livro.
     let total = measuring + pages.len() + 1;
-    let mut tones = Histogram::default();
-    for index in 0..measuring {
-        // O que não puder ser lido é recusado na hora de virar Página.
-        if let Ok((_, data)) = pages.read(index) {
-            page::measure(&data, profile, &adjustments, &mut tones);
-        }
-        on_progress(index + 1, total);
-    }
-    let levels = tones.levels();
-    let landscape_book = is_landscape_book(&mut pages);
-    // Nele, a imagem em paisagem é girada, para encher a tela.
-    let double_pages = if landscape_book {
-        DoublePages::Rotate
-    } else {
-        double_pages
-    };
+    let treatment = Treatment::of(&mut pages, options, &mut |done| {
+        on_progress(done, total);
+        true
+    })
+    .expect("a conversão não desiste de medir");
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     book.details.series.hash(&mut hash);
     direction.code().hash(&mut hash);
-    let render = |name: &str, data: Vec<u8>, shows: page::Shows| {
-        page::render(
-            name,
-            data,
-            profile,
-            &adjustments,
-            levels.as_ref(),
-            direction,
-            shows,
-        )
-    };
     // A da primeira imagem que abrir vale se a escolhida não existir ou não
     // abrir.
     let (mut first_cover, mut chosen_cover) = (None, None);
@@ -268,17 +325,18 @@ pub fn make(
         let mut cover = None;
         match pages.read(page).and_then(|(name, data)| {
             if chosen || first_cover.is_none() {
-                cover = render(
-                    &name,
-                    data.clone(),
-                    page::Shows::Cover {
-                        whole: landscape_book,
-                    },
-                )
-                .ok()
-                .and_then(|views| views.into_iter().next());
+                cover = treatment
+                    .render(
+                        &name,
+                        data.clone(),
+                        page::Shows::Cover {
+                            whole: treatment.landscape,
+                        },
+                    )
+                    .ok()
+                    .and_then(|views| views.into_iter().next());
             }
-            render(&name, data, page::Shows::Pages(double_pages))
+            treatment.pages(&name, data)
         }) {
             Ok(views) => {
                 if chosen {
@@ -317,7 +375,7 @@ pub fn make(
     let external_cover = book
         .external_cover
         .and_then(|path| std::fs::read(path).ok())
-        .and_then(|data| render("Capa", data, page::Shows::External).ok())
+        .and_then(|data| treatment.render("Capa", data, page::Shows::External).ok())
         .and_then(|views| views.into_iter().next());
     if let Some(cover) = external_cover.or(chosen_cover).or(first_cover) {
         cover.jpeg.hash(&mut hash);

@@ -19,6 +19,7 @@ mod metadata;
 mod natural;
 mod page;
 mod parallel;
+mod preview;
 mod profile;
 mod queue;
 mod rar;
@@ -108,6 +109,20 @@ pub enum Command {
     Unjoin { id: BookId },
     /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
     ListImages { id: BookId },
+    /// Pede o preview de uma imagem da Fonte de um Livro (a chave vem de
+    /// [`Event::Images`]) com o Perfil, o Sentido de leitura, as Páginas duplas
+    /// e os ajustes guardados. Não grava nada. A resposta é [`Event::Preview`]
+    /// ou [`Event::ImagePreviewFailed`]; antes dela, [`Event::Measuring`]
+    /// enquanto o Livro é medido. `session` é um número que cresce a cada vez
+    /// que o preview é aberto.
+    PreviewImage {
+        id: BookId,
+        image: String,
+        session: u64,
+    },
+    /// Fecha o preview `session` e os anteriores: o que ainda estiver sendo
+    /// preparado é abandonado sem resposta.
+    ClosePreview { session: u64 },
     /// Pede a miniatura de uma opção de Capa; sem `cover`, a da Capa atual. A
     /// resposta é [`Event::Thumbnail`].
     Thumbnail {
@@ -237,6 +252,29 @@ pub enum Event {
         id: BookId,
         cover: Option<CoverChoice>,
         error: Error,
+    },
+    /// Uma imagem da Fonte e o que a conversão faria com ela.
+    Preview {
+        id: BookId,
+        image: String,
+        /// A imagem como está na Fonte, em base64.
+        original: String,
+        /// O tipo dela, como `image/png`.
+        mime: &'static str,
+        /// Os JPEGs das Páginas que saem dela, em base64, na ordem de leitura.
+        pages: Vec<String>,
+    },
+    /// Essa imagem não pode ser mostrada. As outras continuam valendo.
+    ImagePreviewFailed {
+        id: BookId,
+        image: String,
+        error: Error,
+    },
+    /// O preview espera o contraste do Livro inteiro ser medido.
+    Measuring {
+        id: BookId,
+        done: usize,
+        total: usize,
     },
     /// Sem `estimate` quando a Fonte não pôde ser lida; a conversão é quem
     /// explica o motivo.
@@ -391,9 +429,9 @@ impl Estimate {
     }
 }
 
-/// Tudo o que muda o tamanho previsto de um EPUB.
+/// Tudo o que muda as Páginas de um Livro: o tamanho previsto e o preview.
 #[derive(PartialEq)]
-struct EstimateKey {
+struct PagesKey {
     source: Source,
     /// Um arquivo trocado no mesmo lugar é estimado de novo.
     modified: Option<SystemTime>,
@@ -441,7 +479,8 @@ pub struct Core {
     /// Quem está estimando e quem espera a vez.
     estimating: parallel::Turns,
     /// As estimativas já feitas nesta sessão, para o aviso voltar na hora.
-    estimates: Mutex<Vec<(EstimateKey, u64)>>,
+    estimates: Mutex<Vec<(PagesKey, u64)>>,
+    previews: preview::Previews,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
     /// Os Livros com busca em andamento, que a conversão espera.
@@ -565,6 +604,7 @@ impl Core {
             saving: Mutex::default(),
             estimating: parallel::Turns::default(),
             estimates: Mutex::default(),
+            previews: preview::Previews::default(),
             web: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
@@ -791,6 +831,10 @@ impl Core {
             }
             Command::Unjoin { id } => self.unjoin(id, &mut on_event),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
+            Command::PreviewImage { id, image, session } => {
+                self.preview_image(id, image, session, &mut on_event);
+            }
+            Command::ClosePreview { session } => self.previews.close(session),
             Command::Thumbnail { id, cover } => self.thumbnail(id, cover, &mut on_event),
             Command::EstimateEpub { id } => self.estimate_epub(id, &mut on_event),
             Command::ConvertQueue { format } => {
@@ -1005,21 +1049,7 @@ impl Core {
         let Some(entry) = entry else {
             return on_event(Event::EpubEstimate { id, estimate: None });
         };
-        let settings = settings::load(&self.folders.data);
-        let profile = self.selected_profile();
-        let key = EstimateKey {
-            profile: profile.id,
-            adjustments: settings.adjustments,
-            direction: settings.reading_direction,
-            double_pages: settings.double_pages,
-            modified: entry
-                .source
-                .path()
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok(),
-            source: entry.source,
-        };
+        let (profile, key) = self.pages_key(entry.source);
         // Sem esperar a vez: quem já tem resposta não fica atrás das outras.
         let mut bytes = self.estimated(&key);
         if bytes.is_none() {
@@ -1049,13 +1079,28 @@ impl Core {
         });
     }
 
-    fn estimated(&self, key: &EstimateKey) -> Option<u64> {
+    /// O Perfil escolhido e o que identifica as Páginas da Fonte agora.
+    fn pages_key(&self, source: Source) -> (&'static Profile, PagesKey) {
+        let settings = settings::load(&self.folders.data);
+        let profile = self.selected_profile();
+        let key = PagesKey {
+            profile: profile.id,
+            adjustments: settings.adjustments,
+            direction: settings.reading_direction,
+            double_pages: settings.double_pages,
+            modified: source.path().metadata().and_then(|m| m.modified()).ok(),
+            source,
+        };
+        (profile, key)
+    }
+
+    fn estimated(&self, key: &PagesKey) -> Option<u64> {
         let estimates = self.estimates();
         let found = estimates.iter().find(|(made, _)| made == key);
         found.map(|&(_, bytes)| bytes)
     }
 
-    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, u64)>> {
+    fn estimates(&self) -> MutexGuard<'_, Vec<(PagesKey, u64)>> {
         self.estimates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

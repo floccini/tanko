@@ -83,6 +83,7 @@ fn authors(core: &Core, sources: &[&Path]) -> Vec<String> {
         match event {
             Event::Added { info, .. } => authors.push(info.details.author),
             Event::Edited { id, info } => authors[id as usize - 1] = info.details.author,
+            Event::CoverSearch { .. } => {}
             other => panic!("evento inesperado: {other:?}"),
         }
     }

@@ -8,7 +8,13 @@ export type BookState =
   | { step: "skipped" }
   | { step: "failed"; error: CoreError };
 
-export type QueuedBook = Info & { id: number; source: string; state: BookState };
+export type QueuedBook = Info & {
+  id: number;
+  source: string;
+  state: BookState;
+  /** A Capa da internet ainda está sendo procurada. */
+  searching?: boolean;
+};
 
 export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[] {
   const update = (state: BookState) =>
@@ -38,9 +44,16 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
       return rest.toSpliced(at, 0, { ...joined, state: { step: "waiting" } });
     }
     case "unjoined": {
-      const back = event.books.map((book) => ({ ...book, state: { step: "waiting" } as const }));
+      const back: QueuedBook[] = event.books.map((book) => ({
+        ...book,
+        state: { step: "waiting" },
+      }));
       return books.flatMap((book) => (book.id === event.id ? back : [book]));
     }
+    case "coverSearch":
+      return books.map((book) =>
+        book.id === event.id ? { ...book, searching: event.active } : book,
+      );
     case "removed":
       return books.filter((book) => book.id !== event.id);
     case "waiting":

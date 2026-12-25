@@ -100,6 +100,7 @@ export type BookEvent =
   | ({ type: "joined"; id: number; replaces: number[]; source: string } & Info)
   | { type: "unjoined"; id: number; books: ({ id: number; source: string } & Info)[] }
   | { type: "removed" | "waiting" | "started"; id: number }
+  | { type: "coverSearch"; id: number; active: boolean }
   | { type: "progress"; id: number; done: number; total: number }
   | {
       type: "completed";

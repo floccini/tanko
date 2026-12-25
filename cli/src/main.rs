@@ -85,6 +85,7 @@ fn main() -> ExitCode {
         | Event::Unjoined { .. }
         | Event::Images { .. }
         | Event::Thumbnail { .. }
+        | Event::CoverSearch { .. }
         | Event::PreviewFailed { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }

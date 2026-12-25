@@ -135,6 +135,49 @@ fn the_cover_of_the_volume_comes_from_the_internet() {
     }
 }
 
+/// O que se avisa sobre a busca do Livro 1: `true` no começo, `false` no fim, e
+/// `None` quando a Capa da internet chega.
+fn search_of(events: &[Event]) -> Vec<Option<bool>> {
+    let steps = events.iter().filter_map(|event| match event {
+        Event::CoverSearch { id: 1, active } => Some(Some(*active)),
+        Event::Edited { id: 1, info } if info.web_cover.is_some() => Some(None),
+        _ => None,
+    });
+    let mut steps: Vec<_> = steps.collect();
+    // O autor chega em outro aviso, já com a Capa ou sem ela.
+    steps.dedup();
+    steps
+}
+
+#[test]
+fn the_search_is_announced_until_the_cover_is_there_or_given_up() {
+    let cases = [
+        (Service::default(), vec![Some(true), None, Some(false)]),
+        (
+            Service {
+                offline: true,
+                ..Service::default()
+            },
+            vec![Some(true), Some(false)],
+        ),
+        (
+            Service {
+                stranger: true,
+                ..Service::default()
+            },
+            vec![Some(true), Some(false)],
+        ),
+    ];
+    for (service, expected) in cases {
+        let sandbox = Sandbox::new();
+        let chapter = source(&sandbox, "Obra Longa.cbz");
+
+        let events = add(&core(&sandbox, &service), &[&chapter]);
+
+        assert_eq!(search_of(&events), expected);
+    }
+}
+
 #[test]
 fn the_user_picks_a_page_a_file_or_goes_back_to_the_internet_one() {
     let sandbox = Sandbox::new();

@@ -1,4 +1,5 @@
 //! Fontes geradas na hora e um leitor de MOBI independente do conversor.
+#![allow(dead_code)] // Cada arquivo de teste usa uma parte daqui.
 
 use std::{
     fs::File,
@@ -7,9 +8,24 @@ use std::{
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tanko_core::{Command, Core, Event, Folders, Source};
+use tanko_core::{Command, Core, Event, Folders};
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
+
+pub fn run(core: &Core, command: Command) -> Vec<Event> {
+    let mut events = Vec::new();
+    core.execute(command, |e| events.push(e));
+    events
+}
+
+pub fn add(core: &Core, sources: &[&Path]) -> Vec<Event> {
+    let sources = sources.iter().map(|s| s.to_path_buf()).collect();
+    run(core, Command::Add { sources })
+}
+
+pub fn convert_queue(core: &Core) -> Vec<Event> {
+    run(core, Command::ConvertQueue)
+}
 
 /// Uma imagem lisa, com um tom que a identifica.
 pub fn image(shade: u8, width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
@@ -70,20 +86,23 @@ impl Sandbox {
         path
     }
 
-    pub fn convert(&self, source: &Path) -> Vec<Event> {
-        self.run(Source::Path {
-            path: source.to_path_buf(),
+    pub fn core(&self) -> Core {
+        Core::new(Folders {
+            books: self.books(),
+            work: self.work(),
         })
     }
 
-    pub fn run(&self, source: Source) -> Vec<Event> {
-        let core = Core::new(Folders {
-            books: self.books(),
-            work: self.work(),
-        });
-        let mut events = Vec::new();
-        core.execute(Command::Convert { source }, |e| events.push(e));
-        events
+    /// Converte uma Fonte sozinha e devolve os eventos da conversão.
+    pub fn convert(&self, source: &Path) -> Vec<Event> {
+        self.convert_together(&[source])
+    }
+
+    /// Põe na Fila o que foi solto em um mesmo gesto e converte.
+    pub fn convert_together(&self, paths: &[&Path]) -> Vec<Event> {
+        let core = self.core();
+        add(&core, paths);
+        convert_queue(&core)
     }
 
     /// Grava um arquivo solto, criando as pastas do caminho.

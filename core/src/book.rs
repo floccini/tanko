@@ -13,7 +13,7 @@ use std::{
 use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
 
 use crate::{
-    Error, Event, Folders,
+    Error, Folders,
     converter::Converter,
     epub::EpubWriter,
     source::{Pages, Source},
@@ -110,13 +110,10 @@ pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Source,
-    on_event: &mut dyn FnMut(Event),
+    on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
     let mut pages = Pages::open(source)?;
     let title = source.title();
-    on_event(Event::Started {
-        title: title.clone(),
-    });
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -139,16 +136,13 @@ pub fn make(
         let (jpeg, width, height) = to_jpeg(&name, data)?;
         jpeg.hash(&mut hash);
         epub.page(&jpeg, width, height)?;
-        on_event(Event::Progress {
-            done: page + 1,
-            total,
-        });
+        on_progress(page + 1, total);
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
     let built = work.0.join(format!("livro.{}", converter.extension()));
     converter.convert(&epub_path, &built)?;
     let path = publish(&built, &folders.books, &title, converter.extension())?;
-    on_event(Event::Progress { done: total, total });
+    on_progress(total, total);
     Ok(path)
 }

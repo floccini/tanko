@@ -1,73 +1,48 @@
 import { Button } from "@base-ui/react/button";
-import { Progress } from "@base-ui/react/progress";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { BookOpen, CircleAlert, CircleCheck, FileArchive, Folder, Images } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { BookOpen } from "lucide-react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 
-import {
-  convert,
-  groupSources,
-  type CoreError,
-  type CoreEvent,
-  type FoundSource,
-} from "./core";
+import { BookRow } from "./BookRow";
+import { execute, type CoreCommand } from "./core";
 import { texts } from "./i18n/pt-BR";
-
-type Status =
-  | { step: "ready" }
-  | { step: "converting"; done: number; total: number | null }
-  | { step: "done"; book: string }
-  | { step: "failed"; error: CoreError };
+import { queueReducer } from "./queue";
 
 const button =
   "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
 const quiet = `${button} border border-line bg-raised hover:border-muted`;
 
-/** O nome do que foi solto: o arquivo ou a pasta, ou a quantidade de imagens. */
-function describe({ source }: FoundSource) {
-  if (source.kind === "images" && source.paths.length > 1) {
-    return texts.imageCount(source.paths.length);
-  }
-  const path = source.kind === "path" ? source.path : source.paths[0];
-  return path.split(/[\\/]/).pop() ?? path;
-}
-
-function SourceIcon({ found }: { found: FoundSource }) {
-  const Icon = found.source.kind === "images" ? Images : found.folder ? Folder : FileArchive;
-  return <Icon aria-hidden className="size-10 shrink-0 text-muted" />;
-}
-
-function errorText(error: CoreError) {
-  return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
-}
-
 export function App() {
-  const [source, setSource] = useState<FoundSource | null>(null);
-  const [status, setStatus] = useState<Status>({ step: "ready" });
-  const [extraIgnored, setExtraIgnored] = useState(false);
+  const [books, dispatch] = useReducer(queueReducer, []);
+  const [converting, setConverting] = useState(false);
+  const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  // Os eventos de arraste são assinados uma vez; a referência diz se há conversão.
-  const busy = useRef(false);
 
-  const take = useCallback(async (paths: string[]) => {
-    if (busy.current || paths.length === 0) return;
-    const found = await groupSources(paths);
-    // Uma conversão pode ter começado enquanto a resposta vinha.
-    if (busy.current || found.length === 0) return;
-    setSource(found[0]);
-    setExtraIgnored(found.length > 1);
-    setStatus({ step: "ready" });
+  const send = useCallback(async (command: CoreCommand) => {
+    setBroken(null);
+    try {
+      await execute(command, dispatch);
+    } catch (error) {
+      setBroken(String(error));
+    }
   }, []);
+
+  const add = useCallback(
+    (sources: string[]) => {
+      if (sources.length > 0) void send({ type: "add", sources });
+    },
+    [send],
+  );
 
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
       setDragging(payload.type === "enter" || payload.type === "over");
-      if (payload.type === "drop") void take(payload.paths);
+      if (payload.type === "drop") add(payload.paths);
     });
     return () => void unlisten.then((stop) => stop());
-  }, [take]);
+  }, [add]);
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
   async function chooseFiles() {
@@ -78,107 +53,85 @@ export function App() {
         { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
       ],
     });
-    if (paths) await take(paths);
+    if (paths) add(paths);
   }
 
   async function chooseFolder() {
     const path = await open({ title: texts.folderDialogTitle, directory: true });
-    if (path) await take([path]);
+    if (path) add([path]);
   }
 
   async function start() {
-    if (!source || busy.current) return;
-    busy.current = true;
-    setStatus({ step: "converting", done: 0, total: null });
-    await convert(source.source, (event: CoreEvent) => {
-      if (event.type === "progress") {
-        setStatus({ step: "converting", done: event.done, total: event.total });
-      } else if (event.type === "completed") {
-        setStatus({ step: "done", book: event.book });
-      } else if (event.type === "failed") {
-        setStatus({ step: "failed", error: event.error });
-      }
-    });
-    busy.current = false;
+    setConverting(true);
+    await send({ type: "convertQueue" });
+    setConverting(false);
   }
 
-  const converting = status.step === "converting";
+  const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
+  const done = count("done");
+  const failed = count("failed");
+  // Os que falharam podem ser tentados de novo.
+  const pending = books.length - done;
 
   return (
     <main className="flex h-full flex-col gap-4 p-6">
       <section
-        className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto rounded-xl border-2 border-dashed p-6 text-center ${
-          dragging && !converting ? "border-accent bg-raised" : "border-line"
+        className={`flex min-h-0 flex-1 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+          dragging ? "border-accent" : "border-line"
         }`}
       >
-        {source ? (
-          <>
-            <SourceIcon found={source} />
-            <p className="max-w-full text-lg font-semibold break-all select-text">
-              {describe(source)}
-            </p>
-            {extraIgnored && <p className="text-sm text-muted">{texts.onlyOne}</p>}
-          </>
-        ) : (
-          <>
+        {books.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto text-center">
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
             <p className="text-sm text-muted">{texts.dropHint}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button className={quiet} onClick={chooseFiles}>
+                {texts.chooseFiles}
+              </Button>
+              <Button className={quiet} onClick={chooseFolder}>
+                {texts.chooseFolder}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="font-semibold">{texts.queue(books.length)}</h1>
+              <div className="flex flex-wrap gap-2">
+                <Button className={quiet} onClick={chooseFiles}>
+                  {texts.addFiles}
+                </Button>
+                <Button className={quiet} onClick={chooseFolder}>
+                  {texts.addFolder}
+                </Button>
+              </div>
+            </div>
+            <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
+              {books.map((book) => (
+                <BookRow
+                  key={book.id}
+                  book={book}
+                  onRemove={() => void send({ type: "remove", id: book.id })}
+                />
+              ))}
+            </ul>
           </>
         )}
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button className={quiet} disabled={converting} onClick={chooseFiles}>
-            {texts.chooseFiles}
-          </Button>
-          <Button className={quiet} disabled={converting} onClick={chooseFolder}>
-            {texts.chooseFolder}
-          </Button>
-        </div>
       </section>
 
-      <div aria-live="polite">
-        {status.step === "done" && (
-          <div className="flex gap-3">
-            <CircleCheck aria-hidden className="size-5 shrink-0 text-accent" />
-            <div className="min-w-0">
-              <p className="font-semibold">{texts.done}</p>
-              <p className="text-sm break-all text-muted select-text">{status.book}</p>
-            </div>
-          </div>
+      <div aria-live="polite" className="text-sm empty:hidden">
+        {broken !== null && (
+          <p className="text-danger select-text">
+            {texts.errors.unexpected()} {broken}
+          </p>
         )}
-        {status.step === "failed" && (
-          <div className="flex gap-3 text-danger">
-            <CircleAlert aria-hidden className="size-5 shrink-0" />
-            <div className="min-w-0 text-sm">
-              <p className="font-medium">{errorText(status.error)}</p>
-              {"detail" in status.error && (
-                <details className="mt-1 text-muted">
-                  <summary className="cursor-pointer">{texts.detail}</summary>
-                  <p className="max-h-20 overflow-auto break-all select-text">
-                    {status.error.detail}
-                  </p>
-                </details>
-              )}
-            </div>
-          </div>
-        )}
+        {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
-
-      {status.step === "converting" && (
-        <Progress.Root
-          aria-label={texts.progressLabel}
-          value={status.total === null ? null : status.done}
-          max={status.total ?? 100}
-        >
-          <Progress.Track className="h-2 overflow-hidden rounded-full bg-line">
-            <Progress.Indicator className="h-full bg-accent transition-[width]" />
-          </Progress.Track>
-        </Progress.Root>
-      )}
 
       <footer className="flex items-center justify-between gap-4">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={!source || converting} onClick={start}>
+        <Button className={primary} disabled={pending === 0 || converting} onClick={start}>
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>

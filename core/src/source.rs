@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
 use crate::{Error, natural};
@@ -16,13 +15,12 @@ use crate::{Error, natural};
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// O que o usuário entrega para virar um Livro.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// Um CBZ, um ZIP, uma pasta ou uma imagem.
-    Path { path: PathBuf },
+    Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
-    Images { paths: Vec<PathBuf> },
+    Images(Vec<PathBuf>),
 }
 
 impl Source {
@@ -37,23 +35,32 @@ impl Source {
         for path in paths {
             let name = file_name(&path);
             if path.is_dir() {
-                sources.push(Source::Path { path });
+                sources.push(Source::Path(path));
             } else if is_junk(&name) {
-                junk.push(Source::Path { path });
+                junk.push(Source::Path(path));
             } else if matches!(kind(&name), Kind::Image | Kind::UnsupportedImage) {
                 if images.is_empty() {
                     images_at = sources.len();
                 }
                 images.push(path);
             } else {
-                sources.push(Source::Path { path });
+                sources.push(Source::Path(path));
             }
         }
         if !images.is_empty() {
-            sources.insert(images_at, Source::Images { paths: images });
+            sources.insert(images_at, Source::Images(images));
         }
         // Só lixo: devolve para que a recusa seja explicada.
         if sources.is_empty() { junk } else { sources }
+    }
+
+    /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
+    pub fn path(&self) -> &Path {
+        match self {
+            Source::Path(path) => path,
+            // `group` nunca forma uma Fonte sem imagens.
+            Source::Images(paths) => &paths[0],
+        }
     }
 
     /// O título do Livro, tirado do nome da Fonte. Várias imagens soltas levam
@@ -61,9 +68,9 @@ impl Source {
     pub fn title(&self) -> String {
         let name = |name: Option<&std::ffi::OsStr>| name.map(|n| n.to_string_lossy().into_owned());
         let title = match self {
-            Source::Path { path } if path.is_dir() => name(path.file_name()),
-            Source::Path { path } => name(path.file_stem()),
-            Source::Images { paths } => {
+            Source::Path(path) if path.is_dir() => name(path.file_name()),
+            Source::Path(path) => name(path.file_stem()),
+            Source::Images(paths) => {
                 let parent = match paths.as_slice() {
                     [_] | [] => None,
                     [first, ..] => name(first.parent().and_then(Path::file_name)),
@@ -136,8 +143,8 @@ pub struct Pages {
 impl Pages {
     pub fn open(source: &Source) -> Result<Self, Error> {
         match source {
-            Source::Images { paths } => Self::files(paths),
-            Source::Path { path } => {
+            Source::Images(paths) => Self::files(paths),
+            Source::Path(path) => {
                 if !path.exists() {
                     return Err(Error::SourceNotFound);
                 }

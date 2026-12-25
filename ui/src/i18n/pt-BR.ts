@@ -1,19 +1,33 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
   dropTitle: "Solte o mangá aqui",
-  dropHint: "CBZ, ZIP, imagens ou pastas. O Tankō gera um Livro em MOBI para o Kindle.",
+  dropHint: "CBZ, ZIP, imagens ou pastas. Cada Fonte vira um Livro em MOBI para o Kindle.",
   chooseFiles: "Escolher arquivos",
   chooseFolder: "Escolher pasta",
-  filesDialogTitle: "Escolher um CBZ, um ZIP ou imagens",
+  addFiles: "Adicionar arquivos",
+  addFolder: "Adicionar pasta",
+  filesDialogTitle: "Escolher CBZ, ZIP ou imagens",
   folderDialogTitle: "Escolher uma pasta de imagens",
   dialogFilter: "CBZ, ZIP e imagens",
-  imageCount: (count: number) => `${count} imagens`,
-  onlyOne: "Por enquanto é um Livro de cada vez. Fiquei com o primeiro.",
-  destination: "O Livro vai para a pasta Tankō, em Documentos.",
+  queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
+  states: {
+    waiting: "Na Fila",
+    converting: "Convertendo…",
+    done: "Livro pronto",
+    failed: "Não foi convertido",
+  },
+  remove: (title: string) => `Tirar “${title}” da Fila`,
+  progressLabel: (title: string) => `Progresso de “${title}”`,
+  summary: (done: number, failed: number) =>
+    [
+      done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),
+      failed > 0 && `${failed} com falha`,
+    ]
+      .filter(Boolean)
+      .join(", ") + ".",
+  destination: "Os Livros vão para a pasta Tankō, em Documentos.",
   convert: "Converter",
   converting: "Convertendo…",
-  progressLabel: "Progresso da conversão",
-  done: "Livro pronto",
   errors: {
     sourceNotFound: () => "Não achei esta Fonte. Ela pode ter sido movida ou apagada.",
     unsupportedSource: () =>

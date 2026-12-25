@@ -1,10 +1,10 @@
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
-use support::{Sandbox, image, jpeg, read_mobi, without_density};
-use tanko_core::{Error, Event, Source};
+use support::{Sandbox, add, image, jpeg, read_mobi, without_density};
+use tanko_core::{Error, Event};
 
 /// O JPEG de [`jpeg`] como ele deve aparecer no Livro.
 fn page(shade: u8) -> Vec<u8> {
@@ -13,14 +13,14 @@ fn page(shade: u8) -> Vec<u8> {
 
 fn book(events: &[Event]) -> PathBuf {
     match events.last() {
-        Some(Event::Completed { book }) => book.clone(),
+        Some(Event::Completed { book, .. }) => book.clone(),
         other => panic!("esperava um Livro, veio {other:?}"),
     }
 }
 
 fn failure(events: &[Event]) -> Error {
     match events.last() {
-        Some(Event::Failed { error }) => error.clone(),
+        Some(Event::Failed { error, .. }) => error.clone(),
         other => panic!("esperava uma falha, veio {other:?}"),
     }
 }
@@ -118,11 +118,23 @@ fn progress_is_reported_until_completion() {
     assert_eq!(
         events,
         [
-            Event::Started { title: "p".into() },
-            Event::Progress { done: 1, total: 3 },
-            Event::Progress { done: 2, total: 3 },
-            Event::Progress { done: 3, total: 3 },
-            Event::Completed { book: path },
+            Event::Started { id: 1 },
+            Event::Progress {
+                id: 1,
+                done: 1,
+                total: 3
+            },
+            Event::Progress {
+                id: 1,
+                done: 2,
+                total: 3
+            },
+            Event::Progress {
+                id: 1,
+                done: 3,
+                total: 3
+            },
+            Event::Completed { id: 1, book: path },
         ]
     );
 }
@@ -289,16 +301,14 @@ fn a_folder_becomes_a_book_with_its_subfolders_as_chapters() {
 #[test]
 fn images_dropped_together_form_a_single_source() {
     let sandbox = Sandbox::new();
-    let paths = vec![
+    let paths = [
         sandbox.file("Capítulo 7/10.jpg", &jpeg(150)),
         sandbox.file("Capítulo 7/2.jpg", &jpeg(50)),
         sandbox.file("Capítulo 7/desktop.ini", b"lixo"),
     ];
 
-    let sources = Source::group(paths);
-
-    assert_eq!(sources.len(), 1);
-    let path = book(&sandbox.run(sources[0].clone()));
+    let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let path = book(&sandbox.convert_together(&paths));
     assert_eq!(path, sandbox.books().join("Capítulo 7.mobi"));
     let mobi = read_mobi(&path);
     assert_eq!(mobi.pages, [page(50), page(150)]);
@@ -314,25 +324,23 @@ fn each_archive_or_folder_in_a_gesture_is_its_own_source() {
     let folder = folder.parent().unwrap().to_path_buf();
     let second = sandbox.file("soltas/2.jpg", &jpeg(40));
 
-    let sources = Source::group(vec![
-        zip.clone(),
-        first.clone(),
-        folder.clone(),
-        second.clone(),
-    ]);
+    let events = add(&sandbox.core(), &[&zip, &second, &folder, &first]);
 
+    let books: Vec<(String, PathBuf)> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Added { title, source, .. } => Some((title, source)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        sources,
+        books,
         [
-            Source::Path { path: zip },
-            Source::Images {
-                paths: vec![first.clone(), second]
-            },
-            Source::Path { path: folder },
+            ("a".into(), zip),
+            ("pasta".into(), folder),
+            ("soltas".into(), first.clone()),
         ]
     );
-    let titles: Vec<String> = sources.iter().map(Source::title).collect();
-    assert_eq!(titles, ["a", "soltas", "pasta"]);
     // Uma imagem só dá o próprio nome ao Livro.
     let alone = book(&sandbox.convert(&first));
     assert_eq!(alone, sandbox.books().join("1.mobi"));
@@ -360,11 +368,7 @@ fn every_kind_of_source_says_why_it_was_refused() {
     assert_eq!(why(&locked), Error::PasswordProtected);
     assert_eq!(why(&rar), Error::UnsupportedSource);
     // Sozinho, até o lixo do sistema é recusado com explicação.
-    let only_text = Source::group(vec![text]);
-    assert_eq!(
-        failure(&sandbox.run(only_text[0].clone())),
-        Error::UnsupportedSource
-    );
+    assert_eq!(why(&text), Error::UnsupportedSource);
     assert_eq!(
         why(&gif),
         Error::UnsupportedImage {
@@ -383,9 +387,8 @@ fn every_kind_of_source_says_why_it_was_refused() {
             name: "1.jpg".into()
         }
     );
-    let gone = Source::group(vec![sandbox.dir.path().join("sumiu.jpg")]);
     assert_eq!(
-        failure(&sandbox.run(gone[0].clone())),
+        why(&sandbox.dir.path().join("sumiu.jpg")),
         Error::SourceNotFound
     );
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());

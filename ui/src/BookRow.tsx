@@ -50,24 +50,32 @@ function ImageList({ names }: { names: string[] }) {
   );
 }
 
-function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> }) {
+/** O que se faz com um Livro pronto, lado a lado. */
+function DoneActions({ verdict, onShow }: { verdict: SendToKindle; onShow: () => void }) {
   const [failed, setFailed] = useState(false);
 
   return (
-    <div className="mt-1 text-sm">
-      {verdict === "tooLarge" && <p className="text-danger">{texts.sendToKindleTooLarge}</p>}
-      <Button
-        className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 font-medium hover:border-muted"
-        onClick={() =>
-          openSendToKindle().then(
-            () => setFailed(false),
-            () => setFailed(true),
-          )
-        }
-      >
-        {texts.sendToKindle}
-        <ExternalLink aria-hidden className="size-4" />
-      </Button>
+    <div className="mt-2 text-sm">
+      {verdict === "tooLarge" && <p className="mb-2 text-danger">{texts.sendToKindleTooLarge}</p>}
+      <div className="flex flex-wrap gap-2">
+        {verdict && (
+          <Button
+            className={`${action} inline-flex items-center gap-2`}
+            onClick={() =>
+              openSendToKindle().then(
+                () => setFailed(false),
+                () => setFailed(true),
+              )
+            }
+          >
+            {texts.sendToKindle}
+            <ExternalLink aria-hidden className="size-4" />
+          </Button>
+        )}
+        <Button className={action} onClick={onShow}>
+          {texts.showBook}
+        </Button>
+      </div>
       {failed && <p className="mt-1 text-danger select-text">{texts.sendToKindleFailed}</p>}
     </div>
   );
@@ -163,17 +171,12 @@ export function BookRow({
           </Progress.Root>
         )}
         {state.step === "done" && (
-          <>
-            <p className="text-sm break-all text-muted select-text">{state.book}</p>
-            <Button className={`${action} mt-2`} onClick={onShow}>
-              {texts.showBook}
-            </Button>
-          </>
+          <p className="truncate text-sm text-muted select-text" title={state.book}>
+            {state.book}
+          </p>
         )}
         {incomplete && <ImageList names={state.missing} />}
-        {state.step === "done" && state.sendToKindle && (
-          <SendToKindleButton verdict={state.sendToKindle} />
-        )}
+        {state.step === "done" && <DoneActions verdict={state.sendToKindle} onShow={onShow} />}
         {joined && state.step !== "done" && state.step !== "converting" && (
           <Button className={`${action} mt-2`} onClick={onUnjoin}>
             {texts.join.undo}

@@ -67,6 +67,7 @@ export const texts = {
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
   sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
+  emptyQueue: "Fila vazia",
   states: {
     waiting: "Na Fila",
     converting: "Convertendo…",

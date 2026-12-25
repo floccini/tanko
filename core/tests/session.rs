@@ -450,3 +450,34 @@ fn corrupt_images_and_missing_pages_are_remembered() {
         })
     );
 }
+
+#[test]
+fn finished_books_come_back_in_the_order_they_were_converted() {
+    let sandbox = Sandbox::new();
+    let first = book(&sandbox, "a.cbz");
+    let second = book(&sandbox, "b.cbz");
+    let core = sandbox.core();
+    add(&core, &[&first, &second]);
+    for id in [2, 1] {
+        run(
+            &core,
+            Command::ConvertSelected {
+                ids: vec![id],
+                format: Format::Mobi,
+            },
+        );
+    }
+    drop(core);
+
+    let (_, events) = reopen(&sandbox);
+
+    assert_eq!(
+        events,
+        [
+            added(2, &second, "b"),
+            completed(&sandbox, 2, "b.mobi"),
+            added(1, &first, "a"),
+            completed(&sandbox, 1, "a.mobi"),
+        ]
+    );
+}

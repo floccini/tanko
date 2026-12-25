@@ -38,9 +38,12 @@ async fn execute(
     if converts {
         notify::ask_permission();
     }
-    // O envio por cabo também adia a atualização.
-    let _converting =
-        (converts || matches!(command, Command::SendByCable { .. })).then(|| updates.converting());
+    // Os envios também adiam a atualização.
+    let sends = matches!(
+        command,
+        Command::SendByCable { .. } | Command::SendToCalibre { .. }
+    );
+    let _converting = (converts || sends).then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.
     tauri::async_runtime::spawn_blocking(move || {
         // Quantos eventos foram: os grandes chegam à tela depois desta

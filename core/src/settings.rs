@@ -20,6 +20,8 @@ pub struct Settings {
     pub format: Format,
     /// Pasta de destino escolhida; `None` é a pasta padrão.
     pub destination: Option<PathBuf>,
+    /// A pasta de adição automática do Calibre; sem ela, não há envio.
+    pub calibre_folder: Option<PathBuf>,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
     #[serde(alias = "reading_direction")]

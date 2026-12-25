@@ -12,6 +12,7 @@ import { AdvancedOptions, type Choices } from "./AdvancedOptions";
 import { AppVersion } from "./AppVersion";
 import { BookRow } from "./BookRow";
 import { useCable } from "./cable";
+import { useCalibre } from "./calibre";
 import { ConflictDialog } from "./ConflictDialog";
 import {
   execute,
@@ -72,6 +73,7 @@ export function App() {
     null,
   );
   const cable = useCable();
+  const calibre = useCalibre();
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const [editing, setEditing] = useState<number | null>(null);
@@ -125,6 +127,11 @@ export function App() {
         case "sendFinished":
           cable.receive(event);
           break;
+        case "calibreSent":
+        case "calibreFailed":
+        case "calibreFinished":
+          calibre.receive(event);
+          break;
         case "settings":
           setChosenFormat(event.settings.format);
           setChoices(event.settings);
@@ -159,7 +166,7 @@ export function App() {
           dispatch(event);
       }
     },
-    [notice, cable.receive, shelves.receive],
+    [notice, cable.receive, calibre.receive, shelves.receive],
   );
 
   const send = useCallback(
@@ -288,6 +295,24 @@ export function App() {
     if (folder) await send({ type: "setDestination", folder });
   }
 
+  async function chooseCalibreFolder() {
+    const folder = await open({ title: texts.calibre.dialogTitle, directory: true });
+    if (!folder) return;
+    calibre.clear();
+    await send({ type: "setCalibreFolder", folder });
+  }
+
+  function forgetCalibreFolder() {
+    calibre.clear();
+    void send({ type: "setCalibreFolder", folder: null });
+  }
+
+  async function sendToCalibre(ids: number[]) {
+    calibre.start(ids);
+    await send({ type: "sendToCalibre", ids });
+    calibre.end();
+  }
+
   function resolve(choice: Choice, applyToAll: boolean) {
     if (!conflict) return;
     setConflict(null);
@@ -399,6 +424,12 @@ export function App() {
       onLocate={(folder) => void locate(book, folder)}
       cable={cable.states[book.id]}
       onSend={cable.connected && !cable.sending ? () => void sendByCable([book.id]) : undefined}
+      calibre={calibre.states[book.id]}
+      onSendCalibre={
+        choices?.calibreFolder && !calibre.sending
+          ? () => void sendToCalibre([book.id])
+          : undefined
+      }
       onShow={() => {
         if (book.state.step !== "done") return;
         showBook(book.state.book).catch(() => notice(texts.showFailed));
@@ -516,6 +547,12 @@ export function App() {
                       : undefined
                   }
                   sending={cable.sending}
+                  onSendAllCalibre={
+                    choices?.calibreFolder
+                      ? () => void sendToCalibre(finished.map((b) => b.id))
+                      : undefined
+                  }
+                  sendingCalibre={calibre.sending}
                 >
                   {finished.map(row)}
                 </DoneBooks>
@@ -635,6 +672,8 @@ export function App() {
                     { skipAuthorSearch: !enabled },
                   )
                 }
+                onChooseCalibre={() => void chooseCalibreFolder()}
+                onForgetCalibre={forgetCalibreFolder}
                 onDoublePages={(doublePages) =>
                   void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
                 }

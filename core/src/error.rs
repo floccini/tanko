@@ -12,13 +12,16 @@ pub enum Error {
         detail: String,
     },
     PasswordProtected,
+    /// Protegido por DRM, que o app não remove.
+    DrmProtected,
+    /// Um EPUB ou PDF com uma página que não é só uma imagem.
+    PageNotImage {
+        /// Qual é: a posição na ordem de leitura e o arquivo interno.
+        page: String,
+    },
     /// Um pacote dividido em partes.
     SplitArchive,
     NoImages,
-    /// Uma página de um PDF que não é só uma imagem.
-    PageNotImage {
-        page: String,
-    },
     UnsupportedImage {
         name: String,
     },

@@ -5,7 +5,7 @@ use std::{cell::Cell, path::PathBuf, process::ExitCode};
 use tanko_core::{Choice, Command, Core, Event, Folders, Format, Internet, SendToKindle};
 
 const USAGE: &str = "uso: tanko-cli [--mobi | --azw3 | --epub] [--perfil <id>] \
-<CBZ, ZIP, pasta ou imagem> [pasta de destino]";
+<CBZ, ZIP, EPUB, pasta ou imagem> [pasta de destino]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();

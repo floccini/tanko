@@ -1,14 +1,14 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
   dropTitle: "Solte o mangá aqui",
-  dropHint: "CBZ, ZIP, PDF escaneado, imagens ou pastas. Cada Fonte vira um Livro para o Kindle.",
+  dropHint: "CBZ, ZIP, EPUB, PDF escaneado, imagens ou pastas. Cada Fonte vira um Livro para o Kindle.",
   chooseFiles: "Escolher arquivos",
   chooseFolder: "Escolher pasta",
   addFiles: "Adicionar arquivos",
   addFolder: "Adicionar pasta",
-  filesDialogTitle: "Escolher CBZ, ZIP, PDF ou imagens",
+  filesDialogTitle: "Escolher CBZ, ZIP, EPUB, PDF ou imagens",
   folderDialogTitle: "Escolher uma pasta de imagens",
-  dialogFilter: "CBZ, ZIP, PDF e imagens",
+  dialogFilter: "CBZ, ZIP, EPUB, PDF e imagens",
   formatLabel: "Formato",
   formats: {
     mobi: { name: "MOBI", help: "Para copiar para o Kindle pelo cabo USB." },
@@ -236,16 +236,18 @@ export const texts = {
   errors: {
     sourceNotFound: () => "Não achei esta Fonte. Ela pode ter sido movida ou apagada.",
     unsupportedSource: () =>
-      "O Tankō não abre este tipo de arquivo. Use CBZ, ZIP, CBR, RAR, CB7, 7z, PDF, uma pasta ou imagens JPEG, PNG ou WebP.",
+      "O Tankō não abre este tipo de arquivo. Use CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB, PDF, uma pasta ou imagens JPEG, PNG ou WebP.",
     unreadableSource: () => "Não consegui ler esta Fonte. O arquivo pode estar danificado.",
     passwordProtected: () =>
       "Este arquivo tem senha. Extraia as imagens com a senha e solte a pasta aqui.",
+    drmProtected: () =>
+      "Este EPUB tem proteção contra cópia (DRM). O Tankō não abre arquivos protegidos.",
+    pageNotImage: (page: string) =>
+      `O Tankō só abre arquivos em que cada página é uma imagem. A página ${page} não é.`,
     splitArchive: () =>
       "Este arquivo é uma parte de um RAR dividido. Junte as partes extraindo tudo em uma pasta e solte a pasta aqui.",
     noImages: () =>
       "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
-    pageNotImage: (page: string) =>
-      `A página ${page} não é só uma imagem. O Tankō abre PDF escaneado, com uma imagem por página.`,
     unsupportedImage: (name: string) =>
       `A imagem “${name}” é de um tipo não aceito. Converta para JPEG, PNG ou WebP.`,
     corruptImages: (count: number) =>

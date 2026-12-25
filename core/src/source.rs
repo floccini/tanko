@@ -10,7 +10,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
-use crate::{BookId, Details, Error, metadata, natural, pdf::PdfSource, rar::Rar, sevenz::SevenZ};
+use crate::{
+    BookId, Details, Error, ebook, metadata, natural, pdf::PdfSource, rar::Rar, sevenz::SevenZ,
+};
 
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
@@ -19,7 +21,7 @@ const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
-    /// Um CBZ, um ZIP, um 7z, um RAR, um PDF, uma pasta ou uma imagem.
+    /// Um CBZ, um ZIP, um EPUB, um 7z, um RAR, um PDF, uma pasta ou uma imagem.
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
@@ -77,7 +79,7 @@ impl Source {
         if sources.is_empty() { junk } else { sources }
     }
 
-    /// Uma pasta com CBZ, ZIP, 7z, RAR ou PDF em qualquer nível guarda vários Livros: devolve
+    /// Uma pasta com CBZ, ZIP, EPUB, 7z, RAR ou PDF em qualquer nível guarda vários Livros: devolve
     /// uma Fonte para cada arquivo, uma para cada subpasta só de imagens e uma
     /// para as imagens soltas ao lado dos arquivos, em ordem natural. Qualquer
     /// outra Fonte volta como é.
@@ -164,8 +166,12 @@ fn is_archive(path: &Path) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
     matches!(
         extension.map(str::to_ascii_lowercase).as_deref(),
-        Some("cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar" | "pdf")
+        Some("cbz" | "zip" | "epub" | "cb7" | "7z" | "cbr" | "rar" | "pdf")
     )
+}
+
+pub(crate) fn is_image_name(name: &str) -> bool {
+    matches!(kind(name), Kind::Image)
 }
 
 /// Metadados do macOS e arquivos ocultos, dentro de um caminho da Fonte.
@@ -181,6 +187,11 @@ fn is_junk(name: &str) -> bool {
         || [".txt", ".nfo", ".xml", ".url", ".sfv"]
             .iter()
             .any(|end| name.ends_with(end))
+}
+
+fn is_epub_name(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
 }
 
 fn is_comic_info(name: &str) -> bool {
@@ -374,8 +385,19 @@ impl Pages {
         }
     }
 
-    /// O título e o autor gravados no próprio arquivo, fora do `ComicInfo.xml`.
-    pub fn file_details(&self) -> Option<Details> {
+    pub fn comic_info(&mut self) -> Option<Vec<u8>> {
+        match self.0.as_mut_slice() {
+            [
+                Section {
+                    part: None, pages, ..
+                },
+            ] => pages.comic_info(),
+            _ => None,
+        }
+    }
+
+    /// O título e o autor gravados em um EPUB ou PDF. Em uma Junção, nada vale para o todo.
+    pub(crate) fn file_details(&self) -> Option<Details> {
         match self.0.as_slice() {
             [
                 Section {
@@ -386,19 +408,8 @@ impl Pages {
                     let (title, author) = pdf.info();
                     Some(metadata::from_file(&title, &author))
                 }
-                _ => None,
+                _ => pages.epub.as_ref().map(|e| e.details.clone()),
             },
-            _ => None,
-        }
-    }
-
-    pub fn comic_info(&mut self) -> Option<Vec<u8>> {
-        match self.0.as_mut_slice() {
-            [
-                Section {
-                    part: None, pages, ..
-                },
-            ] => pages.comic_info(),
             _ => None,
         }
     }
@@ -480,6 +491,14 @@ struct Listing {
     infos: Vec<Image>,
     /// Imagens soltas, que não têm um caminho dentro da Fonte.
     loose: bool,
+    /// Só em um EPUB, que tem a própria ordem e o próprio índice.
+    epub: Option<Epub>,
+}
+
+struct Epub {
+    /// O Capítulo de cada imagem.
+    chapters: Vec<Option<String>>,
+    details: Details,
 }
 
 impl Listing {
@@ -536,6 +555,7 @@ impl Listing {
             images,
             infos,
             loose: false,
+            epub: None,
         })
     }
 
@@ -608,6 +628,9 @@ impl Listing {
             Package::SevenZ(Box::new(package))
         } else {
             let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
+            if is_epub_name(path) || ebook::is_epub(&mut zip) {
+                return Ok(Self::epub(ebook::open(&mut zip)?, zip));
+            }
             for index in 0..zip.len() {
                 let entry = zip.by_index_raw(index).map_err(Error::unreadable)?;
                 if !entry.is_dir() {
@@ -618,6 +641,27 @@ impl Listing {
             Package::Zip(zip)
         };
         Self::new(Some(package), entries.images, entries.infos)
+    }
+
+    fn epub(book: ebook::Book, zip: ZipArchive<BufReader<File>>) -> Self {
+        let (images, chapters) = (book.images.into_iter())
+            .map(|image| {
+                let origin = Origin::Entry(image.index);
+                let name = image.name;
+                (Image { name, origin }, image.chapter)
+            })
+            .unzip();
+        Self {
+            package: Some(Package::Zip(zip)),
+            images,
+            wrapper: 0,
+            infos: Vec::new(),
+            loose: false,
+            epub: Some(Epub {
+                chapters,
+                details: book.details,
+            }),
+        }
     }
 
     fn len(&self) -> usize {
@@ -656,6 +700,10 @@ impl Listing {
             (&self.package, &self.images[page].origin)
         {
             return pdf.chapter(*index);
+        }
+        // As pastas de dentro de um EPUB não são Capítulos.
+        if let Some(epub) = &self.epub {
+            return epub.chapters[page].clone();
         }
         let parts: Vec<&str> = self.images[page].name.split('/').collect();
         let folders = &parts[self.wrapper..parts.len() - 1];

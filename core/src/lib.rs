@@ -13,6 +13,7 @@ mod converter;
 mod cover;
 mod destination;
 mod device;
+mod ebook;
 mod epub;
 mod error;
 mod format;

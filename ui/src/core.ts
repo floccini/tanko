@@ -6,6 +6,7 @@ export type CoreError =
         | "sourceNotFound"
         | "unsupportedSource"
         | "passwordProtected"
+        | "drmProtected"
         | "splitArchive"
         | "noImages"
         | "diskFull"

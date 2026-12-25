@@ -12,16 +12,19 @@ use crate::{DoublePages, Error, Format, ReadingDirection, adjust::Adjustments};
 const FILE: &str = "configuracoes.json";
 
 /// Campos que faltarem no arquivo ficam com o padrão, para que uma versão nova
-/// do app leia as configurações da anterior.
+/// do app leia as configurações da anterior. Os nomes são os que a tela lê; os
+/// `alias` leem o arquivo gravado até a versão 0.1.0, com sublinhado.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub format: Format,
     /// Pasta de destino escolhida; `None` é a pasta padrão.
     pub destination: Option<PathBuf>,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
+    #[serde(alias = "reading_direction")]
     pub reading_direction: ReadingDirection,
+    #[serde(alias = "double_pages")]
     pub double_pages: DoublePages,
     pub adjustments: Adjustments,
 }

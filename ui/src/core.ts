@@ -14,7 +14,6 @@ export type Profile = {
   /** Largura e altura; `null` no Perfil "Original". */
   screen: [number, number] | null;
   color: boolean;
-  tested: boolean;
 };
 
 export type Format = "mobi" | "azw3" | "epub";

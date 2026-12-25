@@ -19,7 +19,7 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 
 ## Objetivo do MVP
 
-- **Entrada:** CBZ, ZIP, CB7, 7z, imagens e pastas de imagens
+- **Entrada:** CBZ, ZIP, CB7, 7z, imagens e pastas de imagens. Uma pasta com vários CBZ, ZIP, CB7 ou 7z põe um Livro por arquivo na Fila
 - **Saída:** MOBI ou AZW3 (USB) e EPUB (Send to Kindle)
 - **Primeiro modelo suportado:** Kindle Paperwhite
 

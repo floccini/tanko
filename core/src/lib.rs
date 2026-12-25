@@ -73,6 +73,10 @@ pub enum Command {
     /// Põe na Fila o que foi solto ou escolhido em um mesmo gesto. Cada arquivo
     /// ou pasta é uma Fonte e vira um Livro; as imagens soltas juntas formam uma
     /// só. As Fontes entram em ordem natural.
+    ///
+    /// Uma pasta com CBZ ou ZIP em qualquer nível não é um Livro: entra cada
+    /// arquivo, cada subpasta só de imagens e, juntas, as imagens soltas ao lado
+    /// dos arquivos, menos a arte chamada `cover`, `folder` ou `poster`.
     Add { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
     /// convertido. Nenhum arquivo é apagado.
@@ -648,7 +652,7 @@ impl Core {
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
-                for source in Source::group(sources) {
+                for source in Source::group(sources).into_iter().flat_map(Source::unpack) {
                     // Fora da trava: ler a Fonte pode demorar.
                     let details = Details::read(&source);
                     let (entry, saved) = self.change(|queue| queue.add(&source, details));

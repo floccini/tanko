@@ -103,3 +103,17 @@ fn a_cut_off_7z_is_unreadable() {
 
     assert!(matches!(error, Error::UnreadableSource { .. }), "{error:?}");
 }
+
+#[test]
+fn a_folder_of_7z_files_gives_one_book_each() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir(sandbox.dir.path().join("obra")).unwrap();
+    sandbox.seven_z("obra/c1.cb7", &[("1.jpg", jpeg(10))], true);
+    sandbox.seven_z("obra/c2.7z", &[("1.jpg", jpeg(90))], true);
+    let core = sandbox.core();
+
+    add(&core, &[&sandbox.dir.path().join("obra")]);
+    let events = run(&core, Command::ListImages { id: 2 });
+
+    assert!(matches!(&events[..], [Event::Images { .. }]), "{events:?}");
+}

@@ -19,7 +19,7 @@ const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
-    /// Um CBZ, um ZIP, uma pasta ou uma imagem.
+    /// Um CBZ, um ZIP, um 7z, uma pasta ou uma imagem.
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
@@ -75,6 +75,21 @@ impl Source {
         }
         // Só lixo: devolve para que a recusa seja explicada.
         if sources.is_empty() { junk } else { sources }
+    }
+
+    /// Uma pasta com CBZ, ZIP ou 7z em qualquer nível guarda vários Livros: devolve
+    /// uma Fonte para cada arquivo, uma para cada subpasta só de imagens e uma
+    /// para as imagens soltas ao lado dos arquivos, em ordem natural. Qualquer
+    /// outra Fonte volta como é.
+    pub fn unpack(self) -> Vec<Source> {
+        if let Source::Path(path) = &self
+            && path.is_dir()
+            // O que não der para listar é explicado na conversão.
+            && let Ok(Folder::Shelf(sources)) = scan(path)
+        {
+            return sources;
+        }
+        vec![self]
     }
 
     /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
@@ -177,6 +192,76 @@ fn is_comic_info(name: &str) -> bool {
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// O que uma pasta guarda.
+enum Folder {
+    /// Nada que dê um Livro.
+    Empty,
+    /// Só imagens: a pasta é um Livro.
+    Book,
+    /// Há pacotes (CBZ, ZIP, 7z): são várias Fontes.
+    Shelf(Vec<Source>),
+}
+
+/// Como [`walk`], não segue atalhos para pastas.
+fn scan(dir: &Path) -> io::Result<Folder> {
+    let (mut sources, mut images) = (Vec::new(), Vec::new());
+    let (mut archives, mut pages) = (false, false);
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if is_hidden(&file) {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            match scan(&path)? {
+                Folder::Empty => {}
+                Folder::Book => {
+                    pages = true;
+                    sources.push(Source::Path(path));
+                }
+                Folder::Shelf(inner) => {
+                    archives = true;
+                    sources.extend(inner);
+                }
+            }
+        } else if path.is_file() {
+            if is_archive(&path) {
+                archives = true;
+                sources.push(Source::Path(path));
+            } else if matches!(kind(&file), Kind::Image | Kind::UnsupportedImage) {
+                pages = true;
+                // Ao lado dos arquivos, a arte da série não é um Livro.
+                if !is_folder_art(&path) {
+                    images.push(path);
+                }
+            }
+        }
+    }
+    if !archives {
+        return Ok(if pages { Folder::Book } else { Folder::Empty });
+    }
+    let order =
+        |a: &Path, b: &Path| natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy());
+    if !images.is_empty() {
+        images.sort_by(|a, b| order(a, b));
+        sources.push(Source::Images(images));
+    }
+    sources.sort_by(|a, b| order(a.path(), b.path()));
+    Ok(Folder::Shelf(sources))
+}
+
+/// Os nomes que outros leitores dão à imagem de capa de uma pasta.
+fn is_folder_art(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|stem| {
+            ["cover", "folder", "poster"]
+                .iter()
+                .any(|art| stem.eq_ignore_ascii_case(art))
+        })
 }
 
 enum Origin {

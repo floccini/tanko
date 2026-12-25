@@ -19,6 +19,7 @@ pub struct EpubWriter<W: Write + Seek> {
     first: Vec<u8>,
     cover: Option<Vec<u8>>,
     series: Option<(String, Option<u32>)>,
+    author: String,
 }
 
 fn stored() -> SimpleFileOptions {
@@ -50,6 +51,7 @@ impl<W: Write + Seek> EpubWriter<W> {
             first: Vec::new(),
             cover: None,
             series: None,
+            author: String::new(),
         };
         // O mimetype precisa ser a primeira entrada, sem compressão.
         epub.add("mimetype", b"application/epub+zip", stored())?;
@@ -89,6 +91,10 @@ impl<W: Write + Seek> EpubWriter<W> {
         self.series = Some((name.to_string(), volume));
     }
 
+    pub fn author(&mut self, name: &str) {
+        self.author = name.to_string();
+    }
+
     /// Acrescenta a próxima Página.
     pub fn page(&mut self, jpeg: &[u8], width: u32, height: u32) -> Result<(), Error> {
         let i = self.pages;
@@ -119,6 +125,12 @@ impl<W: Write + Seek> EpubWriter<W> {
 
     pub fn finish(mut self, title: &str, id: &str) -> Result<(), Error> {
         let title = escape(title);
+        // Sem autor, o Kindle mostraria "Unknown".
+        let author = escape(if self.author.is_empty() {
+            "Tankō"
+        } else {
+            &self.author
+        });
         let (screen_w, screen_h) = self.screen;
         let direction = self.direction.code();
         let writing = match self.direction {
@@ -167,6 +179,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="uid">{id}</dc:identifier>
 <dc:title>{title}</dc:title>
+<dc:creator>{author}</dc:creator>
 <dc:language>pt-BR</dc:language>
 <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
 <meta property="rendition:layout">pre-paginated</meta>

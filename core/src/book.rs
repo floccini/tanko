@@ -216,6 +216,7 @@ pub fn make(
     if !book.details.series.is_empty() {
         epub.series(&book.details.series, book.details.volume);
     }
+    epub.author(&book.details.author);
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
     // O EPUB é o próprio Livro; os outros Formatos saem dele.

@@ -10,6 +10,7 @@ export type Choices = {
   readingDirection: ReadingDirection;
   doublePages: DoublePages;
   adjustments: Adjustments;
+  skipAuthorSearch: boolean;
 };
 
 type Props = {
@@ -20,6 +21,7 @@ type Props = {
   onDirection: (direction: ReadingDirection) => void;
   onDoublePages: (doublePages: DoublePages) => void;
   onAdjustments: (adjustments: Adjustments) => void;
+  onAuthorSearch: (enabled: boolean) => void;
 };
 
 /** O que quase ninguém precisa mudar, fora da tela principal. */
@@ -30,6 +32,7 @@ export function AdvancedOptions({
   onDirection,
   onDoublePages,
   onAdjustments,
+  onAuthorSearch,
 }: Props) {
   const { adjustments } = choices;
   const toggle = (key: keyof Adjustments, blocked = false) => (
@@ -71,6 +74,12 @@ export function AdvancedOptions({
             {toggle("cropMargins")}
             {toggle("cropPageNumbers", !adjustments.cropMargins)}
             {toggle("contrast")}
+            <Toggle
+              {...texts.authorSearch}
+              checked={!choices.skipAuthorSearch}
+              disabled={false}
+              onChange={onAuthorSearch}
+            />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

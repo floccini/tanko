@@ -102,12 +102,20 @@ fn a_large_double_page_still_converts() {
     let mut data = std::io::Cursor::new(Vec::new());
     noise.write_to(&mut data, ImageFormat::Jpeg).unwrap();
     let sandbox = Sandbox::new();
-    let source = sandbox.cbz("grande.cbz", &[("1.jpg", data.into_inner())]);
+    // As outras em retrato, para o livro não ser em paisagem.
+    let source = sandbox.cbz(
+        "grande.cbz",
+        &[
+            ("1.jpg", data.into_inner()),
+            ("2.jpg", jpeg(10)),
+            ("3.jpg", jpeg(20)),
+        ],
+    );
 
     let mobi = read_mobi(&book(&sandbox.convert(&source)));
 
-    // Uma Página por metade.
-    assert_eq!(mobi.pages.len(), 2);
+    // Uma Página por metade, e as duas simples.
+    assert_eq!(mobi.pages.len(), 4);
 }
 
 #[test]

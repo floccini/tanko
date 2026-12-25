@@ -126,6 +126,36 @@ fn each_treatment_follows_the_reading_direction() {
 }
 
 #[test]
+fn a_landscape_book_keeps_each_image_whole_and_turns_it() {
+    for double_pages in [DoublePages::Split, DoublePages::SplitAndRotate] {
+        let sandbox = sandbox(ReadingDirection::RightToLeft, double_pages);
+        // A maioria em paisagem basta: a folha de rosto em retrato não muda.
+        let source = sandbox.cbz(
+            "p.cbz",
+            &[
+                ("1.png", spread()),
+                ("2.png", image(SINGLE, 60, 80, ImageFormat::Png)),
+                ("3.png", spread()),
+            ],
+        );
+
+        let book = match sandbox.convert(&source).pop() {
+            Some(Event::Completed { book, .. }) => read_mobi(&book),
+            other => panic!("esperava um Livro, veio {other:?}"),
+        };
+
+        assert_eq!(seen(&book.pages), [ROTATED, whole(SINGLE), ROTATED]);
+        // A Capa é a imagem inteira, com os dois lados.
+        let cover = image::load_from_memory(&book.cover).unwrap().into_luma8();
+        let (width, height) = cover.dimensions();
+        assert!(width > height, "{width}x{height}");
+        let tone = |x| cover.get_pixel(x, height / 2)[0];
+        assert!(tone(width / 4).abs_diff(LEFT) <= 8);
+        assert!(tone(width * 3 / 4).abs_diff(RIGHT) <= 8);
+    }
+}
+
+#[test]
 fn every_format_advances_in_the_chosen_direction() {
     for (direction, progression) in [
         (ReadingDirection::RightToLeft, "rtl"),

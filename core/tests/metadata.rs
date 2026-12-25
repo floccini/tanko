@@ -378,7 +378,15 @@ fn a_cover_in_a_double_page_is_only_its_front_half() {
                         ..Adjustments::default()
                     },
                 });
-                let source = sandbox.cbz("a.cbz", &[("1.png", spread(40, 200))]);
+                let single = image(90, 60, 80, ::image::ImageFormat::Png);
+                let source = sandbox.cbz(
+                    "a.cbz",
+                    &[
+                        ("1.png", spread(40, 200)),
+                        ("2.png", single.clone()),
+                        ("3.png", single),
+                    ],
+                );
 
                 sandbox.convert_to(&source, format);
 
@@ -478,6 +486,24 @@ fn thumbnails_show_the_image_as_a_cover() {
     assert!(cover.get_pixel(96, 128)[0].abs_diff(90) <= 4);
     assert!(half.width() < half.height());
     assert!(half.get_pixel(half.width() / 2, 0)[0].abs_diff(40) <= 4);
+}
+
+#[test]
+fn the_thumbnail_of_a_landscape_book_shows_the_whole_image() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("a.cbz", &[("1.png", spread(40, 200))]);
+    let core = sandbox.core();
+    add(&core, &[&source]);
+
+    let events = run(&core, Command::Thumbnail { id: 1, cover: None });
+
+    let [Event::Thumbnail { jpeg, .. }] = &events[..] else {
+        panic!("sem miniatura: {events:?}");
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let jpeg = STANDARD.decode(jpeg).unwrap();
+    let thumbnail = ::image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((thumbnail.width(), thumbnail.height()), (192, 128));
 }
 
 #[test]

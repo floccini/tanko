@@ -35,7 +35,7 @@ Uma tela de leitura do Livro. Uma imagem da Fonte pode dar origem a mais de uma 
 _Avoid_: Imagem, folha
 
 **Página dupla**:
-Uma imagem da Fonte que contém duas páginas lado a lado.
+Uma imagem da Fonte que contém duas páginas lado a lado. O app reconhece como tal a imagem mais larga que alta, a não ser que a maioria das imagens do Livro seja assim: aí o Livro é em paisagem, e cada imagem é uma Página inteira, girada.
 _Avoid_: Spread, página larga
 
 **Sentido de leitura**:

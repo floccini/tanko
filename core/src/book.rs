@@ -11,9 +11,10 @@ use std::{
 };
 
 use crate::{
-    Error, Folders, Format,
+    Choice, Error, Folders, Format,
     adjust::{Adjustments, Histogram},
     converter::Converter,
+    destination::{self, Destination},
     epub::EpubWriter,
     page,
     profile::{self, Profile},
@@ -42,42 +43,31 @@ impl Drop for WorkDir {
     }
 }
 
-/// Primeiro nome livre: "Título.mobi", "Título (2).mobi"... Nada é sobrescrito;
-/// a escolha do usuário em caso de conflito é da issue #15.
-fn free_path(dir: &Path, title: &str, extension: &str) -> PathBuf {
-    let mut path = dir.join(format!("{title}.{extension}"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{title} ({n}).{extension}"));
-        n += 1;
-    }
-    path
-}
-
-/// Grava como temporário na própria pasta de destino e renomeia só no fim.
-fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<PathBuf, Error> {
-    fs::create_dir_all(dir).map_err(Error::write)?;
-    let partial = dir.join(format!("{title}.{extension}.tmp"));
-    let path = free_path(dir, title, extension);
-    let result = fs::copy(built, &partial).and_then(|_| fs::rename(&partial, &path));
-    if let Err(error) = result {
-        let _ = fs::remove_file(&partial);
-        return Err(Error::write(error));
-    }
-    Ok(path)
-}
-
+#[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
+    destination: &Destination,
     source: &Source,
     profile: &Profile,
     adjustments: &Adjustments,
     format: Format,
     on_progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, Error> {
+    ask: &mut dyn FnMut(&Path) -> Choice,
+) -> Result<Option<PathBuf>, Error> {
     let mut pages = Pages::open(source)?;
     let title = source.title();
+
+    // Pergunta antes de converter, para "pular" não custar a conversão.
+    destination.prepare()?;
+    let name = destination::file_name(&title);
+    let target = destination
+        .dir
+        .join(format!("{name}.{}", format.extension()));
+    let choice = target.exists().then(|| ask(&target));
+    if choice == Some(Choice::Skip) {
+        return Ok(None);
+    }
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -136,7 +126,9 @@ pub fn make(
         converter.convert(&epub_path, &built, format == Format::Azw3)?;
         built
     };
-    let path = publish(&built, &folders.books, &title, format.extension())?;
-    on_progress(total, total);
+    let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
+    if path.is_some() {
+        on_progress(total, total);
+    }
     Ok(path)
 }

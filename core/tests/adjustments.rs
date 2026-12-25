@@ -239,7 +239,7 @@ fn the_choices_are_remembered() {
     });
 
     match &sandbox.execute(Command::LoadSettings)[..] {
-        [Event::Settings { settings }] => assert_eq!(settings.adjustments, chosen),
+        [Event::Settings { settings, .. }] => assert_eq!(settings.adjustments, chosen),
         other => panic!("eventos inesperados: {other:?}"),
     }
 }

@@ -6,17 +6,23 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
-import { BookRow, errorText } from "./BookRow";
 import { AdvancedOptions } from "./AdvancedOptions";
-import { execute, type Adjustments, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { BookRow } from "./BookRow";
+import { ConflictDialog } from "./ConflictDialog";
+import {
+  execute,
+  type Adjustments,
+  type Choice,
+  type CoreCommand,
+  type CoreEvent,
+  type Format,
+} from "./core";
+import { errorText } from "./errors";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
+import { primary, quiet } from "./styles";
 
-const button =
-  "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
-const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
-const quiet = `${button} border border-line bg-raised hover:border-muted`;
 const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
@@ -33,20 +39,31 @@ export function App() {
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
   const [adjustments, setAdjustments] = useState<Adjustments | null>(null);
+  const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
+  const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const receive = useCallback((event: CoreEvent) => {
-    if (event.type === "settings") {
-      setChosenFormat(event.settings.format);
-      setAdjustments(event.settings.adjustments);
-      setFormatNotSaved(false);
-    } else if (event.type === "settingsNotSaved") {
-      setFormatNotSaved(true);
-    } else if (event.type === "profiles") {
-      setProfiles({ list: event.profiles, selected: event.selected });
-    } else if (event.type === "rejected") {
-      setBroken(errorText(event.error));
-    } else {
-      dispatch(event);
+    switch (event.type) {
+      case "conflict":
+        setConflict(event);
+        break;
+      case "settings":
+        setChosenFormat(event.settings.format);
+        setAdjustments(event.settings.adjustments);
+        setFormatNotSaved(false);
+        setDestination({ folder: event.folder, custom: event.settings.destination !== null });
+        break;
+      case "settingsNotSaved":
+        setFormatNotSaved(true);
+        break;
+      case "profiles":
+        setProfiles({ list: event.profiles, selected: event.selected });
+        break;
+      case "rejected":
+        setBroken(errorText(event.error));
+        break;
+      default:
+        dispatch(event);
     }
   }, []);
 
@@ -119,6 +136,17 @@ export function App() {
     if (path) add([path]);
   }
 
+  async function chooseDestination() {
+    const folder = await open({ title: texts.destinationDialogTitle, directory: true });
+    if (folder) await send({ type: "setDestination", folder });
+  }
+
+  function resolve(choice: Choice, applyToAll: boolean) {
+    if (!conflict) return;
+    setConflict(null);
+    void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
+  }
+
   async function start() {
     if (!format) return;
     setConverting(true);
@@ -126,10 +154,12 @@ export function App() {
     setConverting(false);
   }
 
-  const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
+  const count = (step: "done" | "failed" | "skipped") =>
+    books.filter((b) => b.state.step === step).length;
   const done = count("done");
   const failed = count("failed");
-  // Os que falharam podem ser tentados de novo.
+  const skipped = count("skipped");
+  // Os que falharam ou foram pulados podem ser tentados de novo.
   const pending = books.length - done;
 
   return (
@@ -180,10 +210,10 @@ export function App() {
       </section>
 
       <div aria-live="polite" className="text-sm empty:hidden">
-        {broken !== null && (
-          <p className="text-danger select-text">{broken}</p>
+        {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
+        {!converting && done + failed + skipped > 0 && (
+          <p>{texts.summary(done, failed, skipped)}</p>
         )}
-        {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
 
       {format && (
@@ -228,7 +258,25 @@ export function App() {
       )}
 
       <footer className="flex flex-col gap-3">
-        <p className="text-sm text-muted">{texts.destination}</p>
+        {destination && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p className="min-w-0 flex-1 truncate text-muted" title={destination.folder}>
+              {texts.destination} <span className="select-text">{destination.folder}</span>
+            </p>
+            {destination.custom && (
+              <Button
+                className={quiet}
+                disabled={converting}
+                onClick={() => void send({ type: "setDestination", folder: null })}
+              >
+                {texts.defaultFolder}
+              </Button>
+            )}
+            <Button className={quiet} disabled={converting} onClick={chooseDestination}>
+              {texts.changeFolder}
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap items-end justify-between gap-4">
           {profiles && (
             <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
@@ -242,6 +290,7 @@ export function App() {
           </Button>
         </div>
       </footer>
+      {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>
   );
 }

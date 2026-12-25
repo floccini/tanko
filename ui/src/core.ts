@@ -38,11 +38,26 @@ export type Settings = {
   destination: string | null;
 };
 
+export type Details = { title: string; series: string; volume: number | null };
+
+export type Info = Details & {
+  /** O nome com que o Livro aparece no Kindle. */
+  name: string;
+  /** A chave da imagem escolhida para a Capa; `null` é a primeira. */
+  cover: string | null;
+};
+
+export type ImageRef = { key: string; name: string };
+
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
   | { type: "restore" | "clearDone" }
   | { type: "add"; sources: string[] }
+  | { type: "edit"; id: number; details: Details }
+  | { type: "setCover"; id: number; image: string | null }
+  | { type: "listImages"; id: number }
+  | { type: "thumbnail"; id: number; image: string | null }
   | { type: "remove"; id: number }
   | { type: "locate"; id: number; sources: string[] }
   | { type: "convertAnyway"; id: number; format: Format }
@@ -61,7 +76,8 @@ export type Choice = "replace" | "skip" | "keepBoth";
 
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
-  | { type: "added" | "located"; id: number; source: string; title: string }
+  | ({ type: "added" | "located"; id: number; source: string } & Info)
+  | ({ type: "edited"; id: number } & Info)
   | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
   | {
@@ -74,8 +90,15 @@ export type BookEvent =
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 
+/** As respostas sobre as imagens de uma Fonte, que não mudam a Fila. */
+type PreviewEvent =
+  | { type: "images"; id: number; images: ImageRef[] }
+  | { type: "thumbnail"; id: number; image: string | null; jpeg: string }
+  | { type: "previewFailed"; id: number; image: string | null; error: CoreError };
+
 export type CoreEvent =
   | BookEvent
+  | PreviewEvent
   | { type: "savedDataDamaged" }
   | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }
@@ -91,6 +114,24 @@ export async function execute(command: CoreCommand, onEvent: (event: CoreEvent) 
   const channel = new Channel<CoreEvent>();
   channel.onmessage = onEvent;
   await invoke("execute", { command, onEvent: channel });
+}
+
+/** Um comando com uma só resposta. */
+function ask(command: CoreCommand) {
+  return new Promise<CoreEvent>((resolve, reject) => {
+    execute(command, resolve).catch(reject);
+  });
+}
+
+/** A miniatura como URL; `null` se a imagem não pôde ser lida. */
+export async function thumbnail(id: number, image: string | null) {
+  const answer = await ask({ type: "thumbnail", id, image });
+  return answer.type === "thumbnail" ? `data:image/jpeg;base64,${answer.jpeg}` : null;
+}
+
+export async function listImages(id: number) {
+  const answer = await ask({ type: "listImages", id });
+  return answer.type === "images" ? answer.images : null;
 }
 
 /** Mostra o arquivo do Livro na pasta dele. */

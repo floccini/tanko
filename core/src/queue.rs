@@ -4,14 +4,21 @@ use std::{collections::VecDeque, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BookId, Error, Format, SendToKindle, source::Source};
+use crate::{BookId, Details, Error, Format, Info, SendToKindle, source::Source};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub id: BookId,
     pub source: Source,
     /// Guardado para que as correções do usuário sobrevivam ao fechamento.
-    pub title: String,
+    #[serde(flatten)]
+    pub details: Details,
+    /// Se o usuário corrigiu os dados: eles não são mais relidos da Fonte.
+    #[serde(default)]
+    pub edited: bool,
+    /// A imagem escolhida para a Capa; `None` é a primeira.
+    #[serde(default)]
+    pub cover: Option<String>,
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
@@ -24,6 +31,16 @@ pub struct Entry {
     /// Por que a última tentativa não deu certo.
     #[serde(default)]
     pub error: Option<Error>,
+}
+
+impl Entry {
+    pub fn info(&self) -> Info {
+        Info {
+            name: self.details.name(),
+            details: self.details.clone(),
+            cover: self.cover.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -49,6 +66,8 @@ struct Job {
 pub struct Next {
     pub id: BookId,
     pub source: Source,
+    pub details: Details,
+    pub cover: Option<String>,
     pub format: Format,
     pub skip_corrupt: bool,
 }
@@ -75,7 +94,7 @@ impl Queue {
     }
 
     /// Uma Fonte que já espera na Fila não entra de novo: devolve o Livro dela.
-    pub fn add(&mut self, source: &Source) -> Entry {
+    pub fn add(&mut self, source: &Source, details: Details) -> Entry {
         if let Some(id) = self.waiting(source)
             && let Some(entry) = self.entries.iter().find(|e| e.id == id)
         {
@@ -85,7 +104,9 @@ impl Queue {
         let entry = Entry {
             id: self.last_id,
             source: source.clone(),
-            title: source.title(),
+            details,
+            edited: false,
+            cover: None,
             book: None,
             missing: Vec::new(),
             send_to_kindle: None,
@@ -115,7 +136,7 @@ impl Queue {
 
     /// Troca a Fonte de um Livro que espera. Se ela já é de outro Livro da Fila,
     /// este sai, para não haver dois.
-    pub fn locate(&mut self, id: BookId, source: &Source) -> Option<Located> {
+    pub fn locate(&mut self, id: BookId, source: &Source, details: Details) -> Option<Located> {
         if self.current == Some(id) {
             return None;
         }
@@ -129,9 +150,29 @@ impl Queue {
             return Some(Located::Duplicate);
         }
         entry.source = source.clone();
-        entry.title = source.title();
+        if !entry.edited {
+            entry.details = details;
+        }
         entry.error = None;
-        Some(Located::Moved(entry.clone()))
+        Some(Located::Moved(Box::new(entry.clone())))
+    }
+
+    pub fn get(&self, id: BookId) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
+    /// Muda um Livro que espera. Os prontos e o que está sendo convertido não
+    /// mudam mais.
+    pub fn correct(&mut self, id: BookId, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
+        if self.current == Some(id) {
+            return None;
+        }
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id && e.book.is_none())?;
+        change(entry);
+        Some(entry.clone())
     }
 
     /// Se o Livro espera na Fila, inclusive depois de falhar.
@@ -187,14 +228,16 @@ impl Queue {
                 .find(|e| e.id == job.id && e.book.is_none());
             if let Some(entry) = waiting {
                 entry.error = None;
-                let source = entry.source.clone();
-                self.current = Some(job.id);
-                return Some(Next {
+                let next = Next {
                     id: job.id,
-                    source,
+                    source: entry.source.clone(),
+                    details: entry.details.clone(),
+                    cover: entry.cover.clone(),
                     format: job.format,
                     skip_corrupt: job.skip_corrupt,
-                });
+                };
+                self.current = Some(job.id);
+                return Some(next);
             }
         }
         self.run = None;
@@ -232,6 +275,6 @@ pub struct Done {
 }
 
 pub enum Located {
-    Moved(Entry),
+    Moved(Box<Entry>),
     Duplicate,
 }

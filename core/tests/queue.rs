@@ -2,6 +2,7 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
+use support::info;
 use support::{Sandbox, add, convert_queue, jpeg, run};
 use tanko_core::{BookId, Command, Core, Error, Event, Format};
 
@@ -19,7 +20,7 @@ fn added(events: &[Event]) -> Vec<(BookId, String)> {
     events
         .iter()
         .filter_map(|e| match e {
-            Event::Added { id, title, .. } => Some((*id, title.clone())),
+            Event::Added { id, info, .. } => Some((*id, info.name.clone())),
             _ => None,
         })
         .collect()
@@ -158,7 +159,7 @@ fn the_queue_can_change_while_it_is_being_converted() {
             Event::Added {
                 id: 3,
                 source: late.clone(),
-                title: "c".into()
+                info: info("c")
             },
         ]
     );

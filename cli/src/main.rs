@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     });
     let failed = Cell::new(false);
     let mut report = |event| match event {
-        Event::Added { title, .. } => eprintln!("Convertendo {title}"),
+        Event::Added { info, .. } => eprintln!("Convertendo {}", info.name),
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
         Event::Completed {
             book,
@@ -79,6 +79,10 @@ fn main() -> ExitCode {
         | Event::Started { .. }
         | Event::Removed { .. }
         | Event::Located { .. }
+        | Event::Edited { .. }
+        | Event::Images { .. }
+        | Event::Thumbnail { .. }
+        | Event::PreviewFailed { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }

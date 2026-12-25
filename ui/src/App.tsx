@@ -17,9 +17,11 @@ import {
   type Choice,
   type CoreCommand,
   type CoreEvent,
+  type Details,
   type Format,
 } from "./core";
 import { DoneBooks } from "./DoneBooks";
+import { EditPanel } from "./EditPanel";
 import { errorText } from "./errors";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
@@ -51,6 +53,8 @@ export function App() {
   const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
+  const [editing, setEditing] = useState<number | null>(null);
+
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
   }, []);
@@ -81,6 +85,11 @@ export function App() {
           break;
         case "rejected":
           setBroken(errorText(event.error));
+          break;
+        // Respostas de quem as pediu, em `core.ts`.
+        case "images":
+        case "thumbnail":
+        case "previewFailed":
           break;
         default:
           dispatch(event);
@@ -216,9 +225,22 @@ export function App() {
     setRuns((n) => n - 1);
   }
 
-  async function locate({ id, title }: QueuedBook, directory: boolean) {
+  async function save(
+    id: number,
+    details: Details | null,
+    cover: { image: string | null } | null,
+  ) {
+    setEditing(null);
+    // Converter espera a correção ser gravada.
+    setSaving(true);
+    if (details) await send({ type: "edit", id, details });
+    if (cover) await send({ type: "setCover", id, image: cover.image });
+    setSaving(false);
+  }
+
+  async function locate({ id, name }: QueuedBook, directory: boolean) {
     const chosen = await open({
-      title: texts.locateTitle(title),
+      title: texts.locateTitle(name),
       directory,
       multiple: !directory,
       filters: directory ? undefined : fileFilters,
@@ -230,6 +252,8 @@ export function App() {
     <BookRow
       key={book.id}
       book={book}
+      version={choices?.readingDirection ?? ""}
+      onEdit={() => setEditing(book.id)}
       onRemove={() => void send({ type: "remove", id: book.id })}
       onConvertAnyway={() =>
         format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
@@ -245,6 +269,8 @@ export function App() {
   // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
   const pending = books.filter((b) => b.state.step !== "done");
   const finished = books.filter((b) => b.state.step === "done");
+  // O painel fecha se o Livro sair da Fila ou começar a ser convertido.
+  const edited = pending.find((b) => b.id === editing && b.state.step !== "converting");
 
   return (
     <main className="flex h-full flex-col gap-4 overflow-auto p-6">
@@ -391,6 +417,15 @@ export function App() {
           </Button>
         </div>
       </footer>
+      {edited && (
+        <EditPanel
+          key={edited.id}
+          book={edited}
+          version={choices?.readingDirection ?? ""}
+          onSave={(details, cover) => void save(edited.id, details, cover)}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>
   );

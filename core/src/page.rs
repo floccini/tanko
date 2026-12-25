@@ -16,6 +16,7 @@ use crate::{
 };
 
 const JPEG_QUALITY: u8 = 92;
+const THUMBNAIL: (u32, u32) = (192, 256);
 /// Tom abaixo do qual um pixel da borda conta como preto.
 const BLACK: u8 = 64;
 
@@ -115,6 +116,15 @@ pub fn measure(data: &[u8], profile: &Profile, adjustments: &Adjustments, tones:
 /// As Páginas de uma imagem da Fonte, na ordem de leitura. A imagem é sempre
 /// decodificada inteira, para que um arquivo corrompido não vire um Livro
 /// quebrado.
+/// Para que as Páginas de uma imagem serão usadas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    /// Na leitura, com este tratamento das Páginas duplas.
+    Pages(DoublePages),
+    /// Uma só, de Capa: da Página dupla, a metade da frente.
+    Cover,
+}
+
 pub fn render(
     name: &str,
     data: Vec<u8>,
@@ -122,7 +132,7 @@ pub fn render(
     adjustments: &Adjustments,
     levels: Option<&Levels>,
     direction: ReadingDirection,
-    double_pages: DoublePages,
+    shows: Shows,
 ) -> Result<Vec<Page>, Error> {
     let corrupt = || Error::corrupt(name);
     let Decoded {
@@ -132,6 +142,18 @@ pub fn render(
     } = decode(&data).ok_or_else(corrupt)?;
 
     let Some(screen) = profile.screen else {
+        if shows == Shows::Cover {
+            let mut upright = image.clone();
+            upright.apply_orientation(orientation);
+            if upright.width() > upright.height() {
+                let half = flatten(front(upright, direction));
+                return Ok(vec![Page {
+                    width: half.width(),
+                    height: half.height(),
+                    jpeg: encode(&half).ok_or_else(corrupt)?,
+                }]);
+            }
+        }
         // "Original": JPEG entra intacto; os outros tipos só mudam de tipo.
         let (width, height) = (image.width(), image.height());
         let jpeg = if format == Some(ImageFormat::Jpeg) {
@@ -150,7 +172,11 @@ pub fn render(
     if let Some(levels) = levels {
         levels.apply(&mut image);
     }
-    views(image, direction, double_pages)
+    let views = match shows {
+        Shows::Pages(double_pages) => views(image, direction, double_pages),
+        Shows::Cover => vec![front(image, direction)],
+    };
+    views
         .into_iter()
         .map(|mut view| {
             // A sobra da tela combina com a borda que a Página tinha antes do
@@ -166,6 +192,33 @@ pub fn render(
             })
         })
         .collect()
+}
+
+/// A frente de uma imagem. A Página dupla é a sobrecapa aberta: a frente fica
+/// à esquerda da lombada no mangá e à direita na HQ ocidental.
+fn front(image: DynamicImage, direction: ReadingDirection) -> DynamicImage {
+    let (width, height) = (image.width(), image.height());
+    if width <= height {
+        return image;
+    }
+    let middle = width / 2;
+    match direction {
+        ReadingDirection::RightToLeft => image.crop_imm(0, 0, middle, height),
+        ReadingDirection::LeftToRight => image.crop_imm(middle, 0, width - middle, height),
+    }
+}
+
+/// A miniatura de uma imagem como ela ficaria de Capa.
+pub fn thumbnail(name: &str, data: &[u8], direction: ReadingDirection) -> Result<Vec<u8>, Error> {
+    let corrupt = || Error::corrupt(name);
+    let Decoded {
+        mut image,
+        orientation,
+        ..
+    } = decode(data).ok_or_else(corrupt)?;
+    image.apply_orientation(orientation);
+    let image = front(image, direction).thumbnail(THUMBNAIL.0, THUMBNAIL.1);
+    encode(&flatten(image)).ok_or_else(corrupt)
 }
 
 /// O que cada Página mostra da imagem. Só a Página dupla, mais larga que alta,

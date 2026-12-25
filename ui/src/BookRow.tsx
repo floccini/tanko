@@ -7,24 +7,26 @@ import {
   Clock,
   ExternalLink,
   LoaderCircle,
+  Pencil,
   TriangleAlert,
   X,
 } from "lucide-react";
 import { useState } from "react";
 
 import { openSendToKindle, type SendToKindle } from "./core";
+import { Cover } from "./Cover";
 import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
 
 const icons = {
-  waiting: <Clock aria-hidden className="size-5 shrink-0 text-muted" />,
+  waiting: <Clock aria-hidden className="size-4 shrink-0 text-muted" />,
   converting: (
-    <LoaderCircle aria-hidden className="size-5 shrink-0 text-accent motion-safe:animate-spin" />
+    <LoaderCircle aria-hidden className="size-4 shrink-0 text-accent motion-safe:animate-spin" />
   ),
-  done: <CircleCheck aria-hidden className="size-5 shrink-0 text-accent" />,
-  skipped: <CircleSlash aria-hidden className="size-5 shrink-0 text-muted" />,
-  failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
+  done: <CircleCheck aria-hidden className="size-4 shrink-0 text-accent" />,
+  skipped: <CircleSlash aria-hidden className="size-4 shrink-0 text-muted" />,
+  failed: <CircleAlert aria-hidden className="size-4 shrink-0 text-danger" />,
 };
 
 const action =
@@ -68,33 +70,49 @@ function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> })
   );
 }
 
+const iconButton = "size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink";
+
 type Props = {
   book: QueuedBook;
+  /** Muda quando a Capa precisa ser pedida de novo. */
+  version: string;
+  onEdit: () => void;
   onRemove: () => void;
   onLocate: (folder: boolean) => void;
   onShow: () => void;
   onConvertAnyway: () => void;
 };
 
-export function BookRow({ book, onRemove, onLocate, onShow, onConvertAnyway }: Props) {
+export function BookRow({ book, version, onEdit, onRemove, onLocate, onShow, onConvertAnyway }: Props) {
   const { state } = book;
   const incomplete = state.step === "done" && state.missing.length > 0;
   const missing = state.step === "failed" && state.error.kind === "sourceNotFound";
-  const removeLabel =
-    state.step === "done" ? texts.clear(book.title) : texts.remove(book.title);
+  const removeLabel = state.step === "done" ? texts.clear(book.name) : texts.remove(book.name);
+  const editable = state.step !== "done" && state.step !== "converting" && !missing;
+  const series = [book.series, book.volume !== null && texts.volume(book.volume)]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
-      {incomplete ? (
-        <TriangleAlert aria-hidden className="size-5 shrink-0 text-danger" />
-      ) : (
-        icons[state.step]
-      )}
+      <Cover
+        key={book.source}
+        id={book.id}
+        image={null}
+        version={`${book.cover} ${version}`}
+        className="h-16 w-12"
+      />
       <div className="min-w-0 flex-1">
         <p className="font-semibold break-all select-text" title={book.source}>
-          {book.title}
+          {book.name}
         </p>
-        <p className="text-sm text-muted">
+        {series && <p className="text-sm break-all text-muted">{series}</p>}
+        <p className="flex items-center gap-1.5 text-sm text-muted">
+          {incomplete ? (
+            <TriangleAlert aria-hidden className="size-4 shrink-0 text-danger" />
+          ) : (
+            icons[state.step]
+          )}
           {missing
             ? texts.sourceMissing
             : incomplete
@@ -103,7 +121,7 @@ export function BookRow({ book, onRemove, onLocate, onShow, onConvertAnyway }: P
         </p>
         {state.step === "converting" && (
           <Progress.Root
-            aria-label={texts.progressLabel(book.title)}
+            aria-label={texts.progressLabel(book.name)}
             value={state.total === null ? null : state.done}
             max={state.total ?? 100}
           >
@@ -161,9 +179,19 @@ export function BookRow({ book, onRemove, onLocate, onShow, onConvertAnyway }: P
           </div>
         )}
       </div>
+      {editable && (
+        <Button
+          className={iconButton}
+          aria-label={texts.edit.open(book.name)}
+          title={texts.edit.open(book.name)}
+          onClick={onEdit}
+        >
+          <Pencil aria-hidden className="mx-auto size-4" />
+        </Button>
+      )}
       {state.step !== "converting" && (
         <Button
-          className="size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink"
+          className={iconButton}
           aria-label={removeLabel}
           title={removeLabel}
           onClick={onRemove}

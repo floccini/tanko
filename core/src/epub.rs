@@ -15,6 +15,10 @@ pub struct EpubWriter<W: Write + Seek> {
     direction: ReadingDirection,
     /// Onde cada Capítulo começa.
     chapters: Vec<(usize, String)>,
+    /// O JPEG da primeira Página.
+    first: Vec<u8>,
+    cover: Option<Vec<u8>>,
+    series: Option<(String, Option<u32>)>,
 }
 
 fn stored() -> SimpleFileOptions {
@@ -43,6 +47,9 @@ impl<W: Write + Seek> EpubWriter<W> {
             screen,
             direction,
             chapters: Vec::new(),
+            first: Vec::new(),
+            cover: None,
+            series: None,
         };
         // O mimetype precisa ser a primeira entrada, sem compressão.
         epub.add("mimetype", b"application/epub+zip", stored())?;
@@ -72,7 +79,17 @@ impl<W: Write + Seek> EpubWriter<W> {
         self.chapters.push((self.pages, label.to_string()));
     }
 
-    /// Acrescenta a próxima Página. A primeira também é a Capa.
+    /// A imagem da Capa. Sem ela, ou sendo a própria primeira Página, a Página
+    /// é a Capa.
+    pub fn cover(&mut self, jpeg: Vec<u8>) {
+        self.cover = Some(jpeg);
+    }
+
+    pub fn series(&mut self, name: &str, volume: Option<u32>) {
+        self.series = Some((name.to_string(), volume));
+    }
+
+    /// Acrescenta a próxima Página.
     pub fn page(&mut self, jpeg: &[u8], width: u32, height: u32) -> Result<(), Error> {
         let i = self.pages;
         let (screen_w, screen_h) = self.screen;
@@ -93,6 +110,9 @@ impl<W: Write + Seek> EpubWriter<W> {
             xhtml.as_bytes(),
             deflated(),
         )?;
+        if i == 0 {
+            self.first = jpeg.to_vec();
+        }
         self.pages += 1;
         Ok(())
     }
@@ -106,8 +126,30 @@ impl<W: Write + Seek> EpubWriter<W> {
             ReadingDirection::LeftToRight => "lr",
         };
         let (mut manifest, mut spine) = (String::new(), String::new());
+        // Uma Capa diferente da primeira Página é uma imagem à parte, que não
+        // entra na leitura.
+        let apart = self.cover.take().filter(|cover| *cover != self.first);
+        let cover_id = if let Some(jpeg) = &apart {
+            self.add("OEBPS/images/capa.jpg", jpeg, stored())?;
+            manifest.push_str(
+                r#"<item id="capa" href="images/capa.jpg" media-type="image/jpeg" properties="cover-image"/>
+"#,
+            );
+            "capa"
+        } else {
+            "img00000"
+        };
+        let collection = self.series.as_ref().map_or_else(String::new, |(name, volume)| {
+            let name = escape(name);
+            let position = volume.map_or_else(String::new, |v| {
+                format!("\n<meta refines=\"#serie\" property=\"group-position\">{v}</meta>")
+            });
+            format!(
+                "<meta property=\"belongs-to-collection\" id=\"serie\">{name}</meta>\n<meta refines=\"#serie\" property=\"collection-type\">series</meta>{position}\n"
+            )
+        });
         for i in 0..self.pages {
-            let cover = if i == 0 {
+            let cover = if i == 0 && apart.is_none() {
                 r#" properties="cover-image""#
             } else {
                 ""
@@ -130,7 +172,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 <meta property="rendition:layout">pre-paginated</meta>
 <meta property="rendition:orientation">portrait</meta>
 <meta property="rendition:spread">none</meta>
-<meta name="cover" content="img00000"/>
+{collection}<meta name="cover" content="{cover_id}"/>
 <meta name="fixed-layout" content="true"/>
 <meta name="original-resolution" content="{screen_w}x{screen_h}"/>
 <meta name="book-type" content="comic"/>

@@ -1,5 +1,5 @@
 /** A Fila e os Concluídos como a tela os vê: montada só com os eventos do núcleo. */
-import type { BookEvent, CoreError, SendToKindle } from "./core";
+import type { BookEvent, CoreError, Info, SendToKindle } from "./core";
 
 export type BookState =
   | { step: "waiting" }
@@ -8,7 +8,7 @@ export type BookState =
   | { step: "skipped" }
   | { step: "failed"; error: CoreError };
 
-export type QueuedBook = { id: number; source: string; title: string; state: BookState };
+export type QueuedBook = Info & { id: number; source: string; state: BookState };
 
 export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[] {
   const update = (state: BookState) =>
@@ -17,14 +17,18 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
   switch (event.type) {
     case "added": {
       if (books.some((book) => book.id === event.id)) return books;
-      const { id, source, title } = event;
-      return [...books, { id, source, title, state: { step: "waiting" } }];
+      const { type: _, ...added } = event;
+      return [...books, { ...added, state: { step: "waiting" } }];
     }
     case "located": {
-      const { id, source, title } = event;
+      const { type: _, ...located } = event;
       return books.map((book) =>
-        book.id === id ? { id, source, title, state: { step: "waiting" } } : book,
+        book.id === located.id ? { ...located, state: { step: "waiting" } } : book,
       );
+    }
+    case "edited": {
+      const { type: _, ...info } = event;
+      return books.map((book) => (book.id === info.id ? { ...book, ...info } : book));
     }
     case "removed":
       return books.filter((book) => book.id !== event.id);

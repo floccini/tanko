@@ -1,6 +1,9 @@
 //! As escolhas do usuário que valem entre uma sessão e outra.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +17,8 @@ const FILE: &str = "configuracoes.json";
 #[serde(default)]
 pub struct Settings {
     pub format: Format,
+    /// Pasta de destino escolhida; `None` é a pasta padrão.
+    pub destination: Option<PathBuf>,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
 }

@@ -2,9 +2,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type CoreError =
-  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" }
+  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string };
+  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string }
+  | { kind: "folderNotFound" | "folderDenied"; folder: string };
 
 export type Profile = {
   id: string;
@@ -25,8 +26,12 @@ export type CoreCommand =
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
+  | { type: "setDestination"; folder: string | null }
+  | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
   | { type: "listProfiles" }
   | { type: "selectProfile"; id: string };
+
+export type Choice = "replace" | "skip" | "keepBoth";
 
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
@@ -34,11 +39,13 @@ export type BookEvent =
   | { type: "removed" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
   | { type: "completed"; id: number; book: string; sendToKindle: SendToKindle }
-  | { type: "failed"; id: number; error: CoreError };
+  | { type: "failed"; id: number; error: CoreError }
+  | { type: "skipped"; id: number };
 
 export type CoreEvent =
   | BookEvent
-  | { type: "settings"; settings: { format: Format } }
+  | { type: "conflict"; id: number; book: string }
+  | { type: "settings"; settings: { format: Format; destination: string | null }; folder: string }
   | { type: "settingsNotSaved"; error: CoreError }
   | { type: "profiles"; profiles: Profile[]; selected: string }
   | { type: "rejected"; error: CoreError };

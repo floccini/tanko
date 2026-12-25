@@ -1,9 +1,18 @@
 import { Button } from "@base-ui/react/button";
 import { Progress } from "@base-ui/react/progress";
-import { CircleAlert, CircleCheck, Clock, ExternalLink, LoaderCircle, X } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  Clock,
+  ExternalLink,
+  LoaderCircle,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 
-import { openSendToKindle, type CoreError, type SendToKindle } from "./core";
+import { openSendToKindle, type SendToKindle } from "./core";
+import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
 
@@ -13,12 +22,9 @@ const icons = {
     <LoaderCircle aria-hidden className="size-5 shrink-0 text-accent motion-safe:animate-spin" />
   ),
   done: <CircleCheck aria-hidden className="size-5 shrink-0 text-accent" />,
+  skipped: <CircleSlash aria-hidden className="size-5 shrink-0 text-muted" />,
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
-
-export function errorText(error: CoreError) {
-  return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
-}
 
 function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> }) {
   const [failed, setFailed] = useState(false);

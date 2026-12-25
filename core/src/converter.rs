@@ -18,8 +18,22 @@ impl Converter for KindlingMobi {
         // A biblioteca é nova: um pânico nela vira falha deste Livro, não do app.
         std::panic::catch_unwind(|| build(epub, output, kf8_only))
             .unwrap_or_else(|panic| Err(panic_message(&*panic)))
-            .map_err(|detail| Error::Converter { detail })
+            .map_err(|detail| {
+                if is_disk_full(&detail) {
+                    Error::DiskFull
+                } else {
+                    Error::Converter { detail }
+                }
+            })
     }
+}
+
+/// A biblioteca só devolve texto; o do sistema para disco cheio vem junto.
+fn is_disk_full(detail: &str) -> bool {
+    let codes: &[i32] = if cfg!(windows) { &[39, 112] } else { &[28] };
+    codes
+        .iter()
+        .any(|&code| detail.contains(&std::io::Error::from_raw_os_error(code).to_string()))
 }
 
 pub(crate) fn panic_message(panic: &(dyn Any + Send)) -> String {

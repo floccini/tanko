@@ -5,12 +5,16 @@ mod support;
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, Sender, channel},
+    },
     time::Duration,
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
 use support::{Sandbox, add, jpeg, run};
-use tanko_core::{BookId, Command, Core, Estimate, Event, Fit, Format};
+use tanko_core::{BookId, Command, Core, Estimate, Event, Fit, Format, Web};
 
 /// Uma imagem cheia de detalhe, que não encolhe como uma lisa.
 fn noisy(seed: u32, width: u32, height: u32) -> Vec<u8> {
@@ -144,4 +148,88 @@ fn an_estimate_already_made_is_answered_without_reading_the_source_again() {
     file.set_modified(modified + Duration::from_secs(60))
         .unwrap();
     assert_eq!(ask(&core, id), None);
+}
+
+/// Uma internet que não responde enquanto o teste não soltar.
+struct Stuck {
+    asked: Sender<()>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl Web for Stuck {
+    fn post_json(&self, _url: &str, _body: &str) -> Result<String, String> {
+        self.asked.send(()).unwrap();
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(60));
+        Err("sem resposta".into())
+    }
+
+    fn get(&self, _url: &str) -> Result<Vec<u8>, String> {
+        Err("sem resposta".into())
+    }
+}
+
+#[test]
+fn the_estimate_does_not_wait_for_the_online_search() {
+    let sandbox = Sandbox::new();
+    let (asked, was_asked) = channel();
+    let (release, released) = channel();
+    let core = sandbox.core().with_web(Stuck {
+        asked,
+        release: Mutex::new(released),
+    });
+    let source = sandbox.cbz("Obra v01.cbz", &[("1.jpg", jpeg(100))]);
+
+    std::thread::scope(|scope| {
+        let (added, was_added) = channel();
+        let core = &core;
+        let search = scope.spawn(move || {
+            core.execute(
+                Command::Add {
+                    sources: vec![source],
+                },
+                |event| {
+                    if let Event::Added { id, .. } = event {
+                        added.send(id).unwrap();
+                    }
+                },
+            );
+        });
+        let id = was_added.recv().unwrap();
+        was_asked.recv().unwrap();
+
+        assert!(ask(core, id).is_some());
+
+        assert!(!search.is_finished());
+        release.send(()).unwrap();
+    });
+}
+
+#[test]
+fn many_books_asked_at_once_are_all_estimated() {
+    let sandbox = Sandbox::new();
+    let core = sandbox.core().with_parallel_books(3);
+    let ids: Vec<BookId> = (0..18)
+        .map(|i| {
+            let image = noisy(i, 300, 400 + 10 * i);
+            added(
+                &core,
+                &sandbox.cbz(&format!("{i:02}.cbz"), &[("1.jpg", image)]),
+            )
+        })
+        .collect();
+
+    let together: Vec<Option<Estimate>> = std::thread::scope(|scope| {
+        let core = &core;
+        let asked: Vec<_> = ids
+            .iter()
+            .map(|&id| scope.spawn(move || ask(core, id)))
+            .collect();
+        asked.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+
+    assert!(together.iter().all(Option::is_some));
 }

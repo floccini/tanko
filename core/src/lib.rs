@@ -18,6 +18,7 @@ mod format;
 mod metadata;
 mod natural;
 mod page;
+mod parallel;
 mod profile;
 mod queue;
 mod reading;
@@ -30,8 +31,9 @@ use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc},
+    thread,
+    time::{Duration, SystemTime},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
@@ -442,7 +444,8 @@ pub struct Core {
     web: Option<Box<dyn Web>>,
     /// Os Livros com busca em andamento, que a conversão espera.
     searching: Mutex<HashMap<BookId, usize>>,
-    searched: Condvar,
+    /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
+    parallel: usize,
 }
 
 /// Marca os Livros em busca até ela acabar, mesmo por um pânico.
@@ -473,7 +476,6 @@ impl<'a> Searching<'a> {
                 searching.remove(&id);
             }
         }
-        self.core.searched.notify_all();
     }
 }
 
@@ -494,6 +496,46 @@ fn finish(searching: &mut Searching, id: BookId, on_event: &mut dyn FnMut(Event)
 /// O que se procura para um Livro: o nome da série e o volume.
 fn search_key(details: &Details) -> Option<(String, Option<u32>)> {
     Some((author::search_name(details)?, details.volume))
+}
+
+/// O que vale para todos os Livros de uma conversão.
+struct Choices {
+    profile: &'static Profile,
+    destination: Destination,
+    settings: Settings,
+    /// A resposta dada para todos os conflitos. A trava também é a vez de
+    /// perguntar.
+    for_all: Mutex<Option<Choice>>,
+}
+
+/// O que chega de quem está convertendo.
+enum Message {
+    /// Com quem avisar que o evento foi entregue.
+    Event(Box<Event>, mpsc::SyncSender<()>),
+    Finished(BookId),
+}
+
+/// A ponta de um Livro em andamento. Ao sair de escopo, mesmo por um pânico,
+/// libera a vaga dele.
+struct Worker(mpsc::Sender<Message>, BookId);
+
+impl Worker {
+    /// Entrega o evento e espera ele ser tratado. Falha quando quem recebe os
+    /// eventos já se foi: aí não há a quem avisar, e uma pergunta não fica
+    /// esperando resposta.
+    fn report(&self, event: Event) -> bool {
+        let (delivered, wait) = mpsc::sync_channel(1);
+        self.0
+            .send(Message::Event(Box::new(event), delivered))
+            .is_ok()
+            && wait.recv().is_ok()
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.0.send(Message::Finished(self.1));
+    }
 }
 
 /// Libera a Fila se a conversão for interrompida por um pânico.
@@ -523,8 +565,15 @@ impl Core {
             estimates: Mutex::default(),
             web: None,
             searching: Mutex::default(),
-            searched: Condvar::new(),
+            parallel: parallel::books(),
         }
+    }
+
+    /// Troca o limite de Livros convertidos ao mesmo tempo, que sem isto
+    /// depende do processador.
+    pub fn with_parallel_books(mut self, books: usize) -> Self {
+        self.parallel = books.max(1);
+        self
     }
 
     /// Deixa o núcleo procurar na internet a Capa e o autor que o arquivo não
@@ -783,14 +832,7 @@ impl Core {
                 id,
                 choice,
                 apply_to_all,
-            } => {
-                let mut question = self.question();
-                // Uma resposta atrasada, de outra pergunta, não vale.
-                if question.id == Some(id) {
-                    question.answer = Some((choice, apply_to_all));
-                    self.answered.notify_all();
-                }
-            }
+            } => self.answer(id, choice, apply_to_all),
             Command::ListProfiles => on_event(self.profiles()),
             Command::SelectProfile { id } => on_event(match self.select_profile(id) {
                 Ok(()) => self.profiles(),
@@ -1099,67 +1141,127 @@ impl Core {
         let _run = Run(self);
         // As mesmas escolhas para a Fila inteira.
         let settings = settings::load(&self.folders.data);
-        let profile = self.selected_profile();
-        // Lida uma vez: mudar a pasta no meio não divide a conversão.
-        let destination = self.destination();
-        let mut for_all = None;
-        loop {
-            // Espera a busca da Capa do próximo, para ele não sair sem ela.
-            let upcoming = self.queue().upcoming();
-            if let Some(id) = upcoming {
-                drop(
-                    self.searched
-                        .wait_while(self.searching(), |searching| searching.contains_key(&id))
-                        .unwrap_or_else(PoisonError::into_inner),
-                );
+        let choices = Choices {
+            profile: self.selected_profile(),
+            // Lida uma vez: mudar a pasta no meio não divide a conversão.
+            destination: self.destination(),
+            settings,
+            for_all: Mutex::new(None),
+        };
+        thread::scope(|scope| {
+            // Os eventos saem todos daqui, um de cada vez; quem converte espera
+            // o seu ser entregue. O canal nasce aqui para se fechar também num
+            // pânico, e ninguém ficar esperando.
+            let (sender, messages) = mpsc::channel();
+            // Os Livros em andamento e a memória que se espera de cada um.
+            let mut active: HashMap<BookId, u64> = HashMap::new();
+            let budget = parallel::memory_budget();
+            // A memória do próximo, para não reler a Fonte a cada volta.
+            let mut measured: Option<(BookId, u64)> = None;
+            loop {
+                while active.len() < self.parallel {
+                    let pick = {
+                        let mut queue = self.queue();
+                        // A busca da Capa é esperada, para o Livro não sair
+                        // sem ela.
+                        let searching = self.searching();
+                        queue.candidate(|id| searching.contains_key(&id), active.is_empty())
+                    };
+                    let (id, source) = match pick {
+                        queue::Pick::Book(id, source) => (id, source),
+                        queue::Pick::Wait => break,
+                        queue::Pick::Over => return,
+                    };
+                    let memory = match measured {
+                        Some((of, memory)) if of == id => memory,
+                        _ => parallel::memory(&source),
+                    };
+                    measured = Some((id, memory));
+                    // Um Livro sozinho sempre cabe.
+                    let used: u64 = active.values().sum();
+                    if !active.is_empty() && used.saturating_add(memory) > budget {
+                        break;
+                    }
+                    let Some(next) = self.queue().start(id) else {
+                        continue;
+                    };
+                    active.insert(id, memory);
+                    on_event(Event::Started { id });
+                    let (worker, choices) = (Worker(sender.clone(), id), &choices);
+                    scope.spawn(move || {
+                        self.make_one(next, choices, &mut |event| {
+                            let asked = match &event {
+                                Event::Conflict { id, .. } => Some(*id),
+                                _ => None,
+                            };
+                            if !worker.report(event)
+                                && let Some(id) = asked
+                            {
+                                self.answer(id, Choice::Skip, false);
+                            }
+                        });
+                    });
+                }
+                // A espera tem fim para ver o que muda sem avisar: a busca de
+                // uma Capa que acabou, um Livro que entrou na conversão.
+                match messages.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Message::Event(event, delivered)) => {
+                        on_event(*event);
+                        let _ = delivered.send(());
+                    }
+                    Ok(Message::Finished(id)) => {
+                        active.remove(&id);
+                    }
+                    Err(_) => {}
+                }
             }
-            let Some(next) = self.queue().next() else {
-                break;
-            };
-            let id = next.id;
-            on_event(Event::Started { id });
-            let options = book::Options {
-                profile,
-                adjustments: settings.adjustments,
-                format: next.format,
-                direction: settings.reading_direction,
-                double_pages: settings.double_pages,
-                skip_corrupt: next.skip_corrupt,
-            };
-            let result = self
-                .convert(&next, &options, &destination, &mut for_all, on_event)
-                .map(|made| {
-                    made.map(|book::Made { path, missing }| queue::Done {
-                        send_to_kindle: send_to_kindle(&path, next.format),
-                        book: path,
-                        missing,
-                    })
-                });
-            let ((), saved) = self.change(|queue| queue.finish(id, &result));
-            on_event(match result {
-                Ok(Some(queue::Done {
-                    book,
+        });
+    }
+
+    /// Converte um Livro e guarda como ele ficou.
+    fn make_one(&self, next: queue::Next, choices: &Choices, on_event: &mut dyn FnMut(Event)) {
+        let id = next.id;
+        let settings = &choices.settings;
+        let options = book::Options {
+            profile: choices.profile,
+            adjustments: settings.adjustments,
+            format: next.format,
+            direction: settings.reading_direction,
+            double_pages: settings.double_pages,
+            skip_corrupt: next.skip_corrupt,
+        };
+        let result = self
+            .convert(&next, &options, choices, on_event)
+            .map(|made| {
+                made.map(|book::Made { path, missing }| queue::Done {
+                    send_to_kindle: send_to_kindle(&path, next.format),
+                    book: path,
                     missing,
-                    send_to_kindle,
-                })) => Event::Completed {
-                    id,
-                    book,
-                    missing,
-                    send_to_kindle,
-                },
-                Ok(None) => Event::Skipped { id },
-                Err(error) => Event::Failed { id, error },
+                })
             });
-            report(saved, on_event);
-        }
+        let ((), saved) = self.change(|queue| queue.finish(id, &result));
+        on_event(match result {
+            Ok(Some(queue::Done {
+                book,
+                missing,
+                send_to_kindle,
+            })) => Event::Completed {
+                id,
+                book,
+                missing,
+                send_to_kindle,
+            },
+            Ok(None) => Event::Skipped { id },
+            Err(error) => Event::Failed { id, error },
+        });
+        report(saved, on_event);
     }
 
     fn convert(
         &self,
         next: &queue::Next,
         options: &book::Options,
-        destination: &Destination,
-        for_all: &mut Option<Choice>,
+        choices: &Choices,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<Option<book::Made>, Error> {
         let id = next.id;
@@ -1174,7 +1276,7 @@ impl Core {
             book::make(
                 &self.folders,
                 &converter::KindlingMobi,
-                destination,
+                &choices.destination,
                 &book::Book {
                     source: &next.source,
                     details: &next.details,
@@ -1184,6 +1286,12 @@ impl Core {
                 options,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
+                    // Uma pergunta de cada vez, e a resposta "para todos" vale
+                    // para quem estava esperando a vez de perguntar.
+                    let mut for_all = choices
+                        .for_all
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
                     for_all.unwrap_or_else(|| {
                         let (choice, apply_to_all) =
                             self.ask(id, book, &mut **on_event.borrow_mut());
@@ -1200,6 +1308,15 @@ impl Core {
                 detail: converter::panic_message(&*panic),
             })
         })
+    }
+
+    fn answer(&self, id: BookId, choice: Choice, apply_to_all: bool) {
+        let mut question = self.question();
+        // Uma resposta atrasada, de outra pergunta, não vale.
+        if question.id == Some(id) {
+            question.answer = Some((choice, apply_to_all));
+            self.answered.notify_all();
+        }
     }
 
     /// Faz a pergunta e espera a resposta.

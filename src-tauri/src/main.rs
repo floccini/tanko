@@ -38,6 +38,7 @@ fn main() {
             app.manage(Arc::new(Core::new(Folders {
                 books: documents.join("Tankō"),
                 work: paths.app_cache_dir()?.join("trabalho"),
+                data: paths.app_data_dir()?,
             })));
             Ok(())
         })

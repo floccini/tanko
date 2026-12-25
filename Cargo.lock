@@ -3943,6 +3943,7 @@ dependencies = [
  "image",
  "kindling-mobi",
  "serde",
+ "serde_json",
  "tempfile",
  "zip",
 ]

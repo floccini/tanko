@@ -8,7 +8,7 @@ use std::{
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tanko_core::{Command, Core, Event, Folders};
+use tanko_core::{Choice, Command, Core, Event, Folders};
 use tempfile::TempDir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -25,6 +25,29 @@ pub fn add(core: &Core, sources: &[&Path]) -> Vec<Event> {
 
 pub fn convert_queue(core: &Core) -> Vec<Event> {
     run(core, Command::ConvertQueue)
+}
+
+/// Converte a Fila respondendo a cada conflito com `(escolha, aplicar a todos)`.
+pub fn convert_answering(
+    core: &Core,
+    mut answer: impl FnMut(&Path) -> (Choice, bool),
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    core.execute(Command::ConvertQueue, |event| {
+        if let Event::Conflict { id, book } = &event {
+            let (choice, apply_to_all) = answer(book);
+            core.execute(
+                Command::ResolveConflict {
+                    id: *id,
+                    choice,
+                    apply_to_all,
+                },
+                |_| {},
+            );
+        }
+        events.push(event);
+    });
+    events
 }
 
 /// Uma imagem lisa, com um tom que a identifica.
@@ -58,6 +81,10 @@ impl Sandbox {
         self.dir.path().join("trabalho")
     }
 
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("dados")
+    }
+
     pub fn cbz(&self, name: &str, entries: &[(&str, Vec<u8>)]) -> PathBuf {
         let path = self.dir.path().join(name);
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -74,6 +101,7 @@ impl Sandbox {
         Core::new(Folders {
             books: self.books(),
             work: self.work(),
+            data: self.data(),
         })
     }
 

@@ -5,11 +5,15 @@ export type BookState =
   | { step: "waiting" }
   | { step: "converting"; done: number; total: number | null }
   | { step: "done"; book: string }
+  | { step: "skipped" }
   | { step: "failed"; error: CoreError };
 
 export type QueuedBook = { id: number; source: string; title: string; state: BookState };
 
-export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[] {
+/** Os eventos que falam de um Livro da Fila. */
+export type BookEvent = Exclude<CoreEvent, { type: "conflict" | "settings" | "rejected" }>;
+
+export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[] {
   const update = (state: BookState) =>
     books.map((book) => (book.id === event.id ? { ...book, state } : book));
 
@@ -27,6 +31,8 @@ export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[
       return update({ step: "converting", done: event.done, total: event.total });
     case "completed":
       return update({ step: "done", book: event.book });
+    case "skipped":
+      return update({ step: "skipped" });
     case "failed":
       return update({ step: "failed", error: event.error });
   }

@@ -5,14 +5,12 @@ import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, type CoreCommand } from "./core";
+import { ConflictDialog } from "./ConflictDialog";
+import { execute, type Choice, type CoreCommand, type CoreEvent } from "./core";
+import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
-
-const button =
-  "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
-const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
-const quiet = `${button} border border-line bg-raised hover:border-muted`;
+import { primary, quiet } from "./styles";
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -20,14 +18,38 @@ export function App() {
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const send = useCallback(async (command: CoreCommand) => {
-    setBroken(null);
-    try {
-      await execute(command, dispatch);
-    } catch (error) {
-      setBroken(String(error));
+  const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
+  const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
+
+  const receive = useCallback((event: CoreEvent) => {
+    switch (event.type) {
+      case "conflict":
+        setConflict(event);
+        break;
+      case "settings":
+        setDestination(event);
+        break;
+      case "rejected":
+        setBroken(errorText(event.error));
+        break;
+      default:
+        dispatch(event);
     }
   }, []);
+
+  const send = useCallback(
+    async (command: CoreCommand) => {
+      setBroken(null);
+      try {
+        await execute(command, receive);
+      } catch (error) {
+        setBroken(`${texts.errors.unexpected()} ${String(error)}`);
+      }
+    },
+    [receive],
+  );
+
+  useEffect(() => void send({ type: "loadSettings" }), [send]);
 
   const add = useCallback(
     (sources: string[]) => {
@@ -53,16 +75,28 @@ export function App() {
     if (paths) add(paths);
   }
 
+  async function chooseFolder() {
+    const folder = await open({ title: texts.folderDialogTitle, directory: true });
+    if (folder) await send({ type: "setDestination", folder });
+  }
+
+  function resolve(choice: Choice, applyToAll: boolean) {
+    if (!conflict) return;
+    setConflict(null);
+    void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
+  }
+
   async function start() {
     setConverting(true);
     await send({ type: "convertQueue" });
     setConverting(false);
   }
 
-  const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
+  const count = (step: "done" | "failed" | "skipped") => books.filter((b) => b.state.step === step).length;
   const done = count("done");
   const failed = count("failed");
-  // Os que falharam podem ser tentados de novo.
+  const skipped = count("skipped");
+  // Os que falharam ou foram pulados podem ser tentados de novo.
   const pending = books.length - done;
 
   return (
@@ -104,19 +138,44 @@ export function App() {
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && (
-          <p className="text-danger select-text">
-            {texts.errors.unexpected()} {broken}
-          </p>
+          <p className="break-words text-danger select-text">{broken}</p>
         )}
-        {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
+        {!converting && done + failed + skipped > 0 && (
+          <p>{texts.summary(done, failed, skipped)}</p>
+        )}
       </div>
 
-      <footer className="flex items-center justify-between gap-4">
-        <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={pending === 0 || converting} onClick={start}>
+      <footer className="flex flex-col gap-3">
+        {destination && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p className="min-w-0 flex-1 truncate text-muted" title={destination.folder}>
+              {texts.destination} <span className="select-text">{destination.folder}</span>
+            </p>
+            {destination.custom && (
+              <Button
+                className={quiet}
+                disabled={converting}
+                onClick={() => void send({ type: "setDestination", folder: null })}
+              >
+                {texts.defaultFolder}
+              </Button>
+            )}
+            <Button className={quiet} disabled={converting} onClick={chooseFolder}>
+              {texts.changeFolder}
+            </Button>
+          </div>
+        )}
+        <Button
+          className={`${primary} self-end`}
+          disabled={pending === 0 || converting}
+          onClick={start}
+        >
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>
+      {conflict && (
+        <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />
+      )}
     </main>
   );
 }

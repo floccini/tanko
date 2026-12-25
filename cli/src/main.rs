@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use tanko_core::{Command, Core, Event, Folders};
+use tanko_core::{Choice, Command, Core, Event, Folders};
 
 const USAGE: &str = "uso: tanko-cli <fonte.cbz> [pasta de destino]";
 
@@ -19,6 +19,7 @@ fn main() -> ExitCode {
     let core = Core::new(Folders {
         books,
         work: std::env::temp_dir().join("tanko-cli"),
+        data: std::env::temp_dir().join("tanko-cli").join("dados"),
     });
     let mut code = ExitCode::SUCCESS;
     let mut report = |event| match event {
@@ -29,7 +30,23 @@ fn main() -> ExitCode {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-        Event::Started { .. } | Event::Removed { .. } => {}
+        Event::Rejected { error } => {
+            eprintln!("Falhou: {error:?}");
+            code = ExitCode::FAILURE;
+        }
+        // A linha de comando nunca sobrescreve: fica com os dois.
+        Event::Conflict { id, .. } => core.execute(
+            Command::ResolveConflict {
+                id,
+                choice: Choice::KeepBoth,
+                apply_to_all: true,
+            },
+            |_| {},
+        ),
+        Event::Started { .. }
+        | Event::Removed { .. }
+        | Event::Skipped { .. }
+        | Event::Settings { .. } => {}
     };
     core.execute(
         Command::Add {

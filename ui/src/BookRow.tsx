@@ -1,8 +1,8 @@
 import { Button } from "@base-ui/react/button";
 import { Progress } from "@base-ui/react/progress";
-import { CircleAlert, CircleCheck, Clock, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, X } from "lucide-react";
 
-import type { CoreError } from "./core";
+import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
 
@@ -12,12 +12,9 @@ const icons = {
     <LoaderCircle aria-hidden className="size-5 shrink-0 text-accent motion-safe:animate-spin" />
   ),
   done: <CircleCheck aria-hidden className="size-5 shrink-0 text-accent" />,
+  skipped: <CircleSlash aria-hidden className="size-5 shrink-0 text-muted" />,
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
-
-function errorText(error: CoreError) {
-  return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
-}
 
 export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => void }) {
   const { state } = book;

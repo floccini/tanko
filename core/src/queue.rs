@@ -97,7 +97,7 @@ impl Entry {
     }
 
     /// As Fontes que este Livro leva para uma Junção.
-    fn parts(&self) -> Vec<source::Part> {
+    pub(crate) fn parts(&self) -> Vec<source::Part> {
         match &self.source {
             Source::Joined(parts) => parts.clone(),
             source => vec![source::Part {
@@ -112,7 +112,7 @@ impl Entry {
         }
     }
 
-    fn waiting(id: BookId, source: Source, details: Details) -> Self {
+    pub(crate) fn waiting(id: BookId, source: Source, details: Details) -> Self {
         Self {
             id,
             source,
@@ -261,7 +261,10 @@ impl Queue {
         }
         // Ordem natural dos nomes dos arquivos. Uma Junção entra inteira, para
         // não perder a ordem que o usuário deu.
-        chosen.sort_by_cached_key(|e| natural::key(&e.parts()[0].source.title()));
+        reading_order(&mut chosen, |e| match &e.source {
+            Source::Joined(parts) => &parts[0].source,
+            source => source,
+        });
         // A Capa escolhida do primeiro Livro continua sendo a Capa.
         let first = chosen[0];
         let cover = first.cover.as_ref().map(|key| match first.source {
@@ -499,4 +502,9 @@ pub struct Done {
 pub enum Located {
     Moved(Box<Entry>),
     Duplicate,
+}
+
+/// A ordem de leitura das Fontes de uma Junção: a natural dos nomes dos arquivos.
+pub(crate) fn reading_order<T>(items: &mut [T], source: impl Fn(&T) -> &Source) {
+    items.sort_by_cached_key(|item| natural::key(&source(item).title()));
 }

@@ -149,6 +149,16 @@ export const texts = {
   images: "Imagens com defeito",
   convertAnyway: "Converter mesmo assim",
   volume: (volume: number) => `Volume ${volume}`,
+  shelf: {
+    title: (folder: string, count: number) => `“${folder}” tem ${count} arquivos`,
+    question: "Como eles entram na Fila?",
+    joined: "Um Livro só",
+    separate: (count: number) => `${count} Livros separados`,
+    chapters: (count: number) => `${count} Capítulos, nesta ordem`,
+    online: "A prévia usa as imagens dos arquivos. Uma capa achada na internet chega depois.",
+    cancel: "Cancelar",
+    confirm: "Adicionar à Fila",
+  },
   join: {
     select: (name: string) => `Selecionar “${name}”`,
     button: (count: number) => `Juntar ${count} Livros`,

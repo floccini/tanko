@@ -491,11 +491,9 @@ fn finish(searching: &mut Searching, id: BookId, on_event: &mut dyn FnMut(Event)
     on_event(Event::CoverSearch { id, active: false });
 }
 
-/// O que se procura para um Livro: o nome da série e o volume. Um capítulo sem
-/// volume leva a capa do primeiro.
-fn search_key(details: &Details) -> Option<(String, u32)> {
-    let volume = details.volume.unwrap_or(1);
-    Some((author::search_name(details)?, volume))
+/// O que se procura para um Livro: o nome da série e o volume.
+fn search_key(details: &Details) -> Option<(String, Option<u32>)> {
+    Some((author::search_name(details)?, details.volume))
 }
 
 /// Libera a Fila se a conversão for interrompida por um pânico.
@@ -575,7 +573,12 @@ impl Core {
     fn look_up(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
         let Some(web) = &self.web else { return };
         let mut searching = Searching::new(self, ids);
-        let wants_author = |entry: &queue::Entry| !entry.edited && entry.details.author.is_empty();
+        // O autor tirado do nome da Fonte dá lugar ao da obra reconhecida.
+        let wants_author = |entry: &queue::Entry| {
+            !entry.edited
+                && (entry.details.author.is_empty()
+                    || metadata::author_from_name(&entry.details, &entry.source))
+        };
         let mut works = HashMap::new();
         let mut covers = Vec::new();
         // Os autores primeiro: as capas são downloads demorados.
@@ -602,11 +605,11 @@ impl Core {
             };
             // O usuário pode ter mexido no Livro enquanto a resposta vinha.
             self.correct_if(id, on_event, |entry| {
-                let empty = wants_author(entry);
-                if empty {
+                let changes = wants_author(entry) && entry.details.author != work.author;
+                if changes {
                     entry.details.author = work.author.clone();
                 }
-                empty
+                changes
             });
             match work.id {
                 Some(work) => covers.push((id, key, work)),

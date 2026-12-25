@@ -136,14 +136,16 @@ fn without_chapter(title: &str) -> String {
             || word.starts_with('#') && number(&word[1..])
     });
     let mut end = marked.unwrap_or(words.len());
-    // Sem marca, só um número que claramente conta capítulos: "097", não "2".
-    if marked.is_none()
-        && end > 1
-        && words[end - 1].len() >= 3
-        && words[end - 1]
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == '.')
-    {
+    // Sem marca, só o que claramente conta capítulos: "097" ou "0-14", não "2".
+    let digits =
+        |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let counts = |word: &str| {
+        word.len() >= 3 && digits(word)
+            || word
+                .split_once('-')
+                .is_some_and(|(first, last)| digits(first) && digits(last))
+    };
+    if marked.is_none() && end > 1 && counts(words[end - 1]) {
         end -= 1;
     }
     words[..end]

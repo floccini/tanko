@@ -12,9 +12,12 @@ export type CoreError =
         | "noKindle"
         | "deviceDisconnected"
         | "deviceFull"
+        | "deviceBusy"
+        | "deviceDenied"
+        | "deviceLocked"
         | "bookNotFound";
     }
-  | { kind: "unreadableSource" | "write" | "converter"; detail: string }
+  | { kind: "unreadableSource" | "write" | "converter" | "deviceFailed"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
@@ -76,15 +79,26 @@ export type CoverChoice =
 
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
+/** Uma pasta que daria vários Livros. */
+export type Shelf = {
+  folder: string;
+  /** Os nomes dos Livros, na ordem em que entrariam na Fila. */
+  books: string[];
+  /** A Junção deles; os Capítulos são posições em `books`. */
+  joined: { name: string; chapters: number[] };
+};
+
 export type CoreCommand =
   | { type: "restore" | "clearDone" | "detectKindle" }
   | { type: "sendByCable"; ids: number[] }
-  | { type: "add"; sources: string[] }
+  | { type: "add"; sources: string[]; join?: boolean }
+  | { type: "inspect"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
   | { type: "setCover"; id: number; cover: CoverChoice }
   | { type: "join"; ids: number[] }
   | { type: "reorder"; id: number; parts: number[] }
   | { type: "unjoin"; id: number }
+  | { type: "setKeepWhole"; id: number; image: string; keepWhole: boolean }
   | { type: "listImages"; id: number }
   | { type: "previewImage"; id: number; image: string; session: number }
   | { type: "closePreview"; session: number }
@@ -150,6 +164,8 @@ type PreviewEvent =
       original: string;
       mime: string;
       pages: string[];
+      /** `null` quando "Não dividir" não vale para a imagem. */
+      keepWhole: boolean | null;
     }
   | { type: "imagePreviewFailed"; id: number; image: string; error: CoreError }
   | { type: "measuring"; id: number; done: number; total: number };
@@ -165,6 +181,8 @@ export type CableEvent =
 export type CoreEvent =
   | BookEvent
   | CableEvent
+  | { type: "inspected"; folders: Shelf[] }
+  | { type: "shelfCover"; folder: string; book: number; jpeg: string | null }
   | { type: "kindle"; connected: boolean }
   | { type: "deviceConflict"; id: number; book: string }
   | PreviewEvent

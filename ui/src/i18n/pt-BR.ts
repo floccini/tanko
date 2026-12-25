@@ -72,6 +72,7 @@ export const texts = {
     measuring: "Medindo o contraste do Livro inteiro…",
     source: "Na Fonte",
     sourceImage: "A imagem como está na Fonte",
+    keepWhole: "Não dividir",
     pages: (count: number) => (count === 1 ? "No Kindle: 1 Página" : `No Kindle: ${count} Páginas`),
     page: (number: number) => `Página ${number} desta imagem`,
     previous: "Imagem anterior",
@@ -148,6 +149,16 @@ export const texts = {
   images: "Imagens com defeito",
   convertAnyway: "Converter mesmo assim",
   volume: (volume: number) => `Volume ${volume}`,
+  shelf: {
+    title: (folder: string, count: number) => `“${folder}” tem ${count} arquivos`,
+    question: "Como eles entram na Fila?",
+    joined: "Um Livro só",
+    separate: (count: number) => `${count} Livros separados`,
+    chapters: (count: number) => `${count} Capítulos, nesta ordem`,
+    online: "A prévia usa as imagens dos arquivos. Uma capa achada na internet chega depois.",
+    cancel: "Cancelar",
+    confirm: "Adicionar à Fila",
+  },
   join: {
     select: (name: string) => `Selecionar “${name}”`,
     button: (count: number) => `Juntar ${count} Livros`,
@@ -180,6 +191,9 @@ export const texts = {
     web: "Internet",
     webCover: "Capa da internet",
     webCredit: "Capa da internet: MangaDex.",
+    joinedCover: "Aparece a primeira imagem de cada Capítulo. Para outra, use uma imagem sua.",
+    singleCover: "Aparece a primeira imagem. Para outra, use uma imagem sua.",
+    current: "Atual",
     own: "Sua",
     ownCover: "Sua imagem",
     image: (position: number, name: string) => `Imagem ${position}: ${name}`,
@@ -244,6 +258,14 @@ export const texts = {
     deviceDisconnected: () =>
       "O Kindle foi desconectado e o Livro não foi enviado. Ligue o cabo e envie de novo.",
     deviceFull: () => "O Livro não cabe no Kindle. Libere espaço nele e envie de novo.",
+    deviceBusy: () =>
+      "Outro programa está usando o Kindle. Ejete o Kindle no gerenciador de arquivos, sem tirar o cabo, e envie de novo.",
+    deviceDenied: () =>
+      "O sistema não deixou o Tankō abrir o Kindle. Desconecte e conecte o cabo; se continuar, instale o Tankō pelo pacote .deb ou .rpm.",
+    deviceLocked: () =>
+      "O Kindle não está mostrando os arquivos. Desbloqueie o Kindle, espere alguns segundos e envie de novo.",
+    deviceFailed: () =>
+      "O Kindle recusou a cópia. Desconecte, conecte o cabo e envie de novo.",
     bookNotFound: () =>
       "Não achei o arquivo do Livro. Ele pode ter sido movido ou apagado.",
     unexpected: () => "Algo deu errado na conversão.",

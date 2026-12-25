@@ -1,7 +1,7 @@
-//! O Kindle ligado por cabo que aparece como unidade USB: onde ele está, como
-//! o Livro é copiado e onde fica a miniatura da Capa.
+//! O Kindle ligado por cabo: o que o envio faz com qualquer um e, em especial,
+//! o que aparece como unidade USB. Os que usam MTP ficam em `mtp.rs`.
 //!
-//! A cópia vai para um temporário no próprio Kindle e só no fim ganha o nome
+//! Na unidade USB, a cópia vai para um temporário no próprio Kindle e só no fim ganha o nome
 //! do Livro, para uma interrupção não deixar um Livro pela metade.
 
 use std::{
@@ -46,22 +46,90 @@ impl Usb for Mounted {
     }
 }
 
-/// Uma pedaço por vez, para dar para mostrar quanto já foi.
-const CHUNK: usize = 1024 * 1024;
+/// Um pedaço por vez, para dar para mostrar quanto já foi.
+pub(crate) const CHUNK: usize = 1024 * 1024;
 
-pub struct Kindle {
+/// O que o envio precisa de um Kindle, ligado de um jeito ou de outro.
+pub(crate) trait Kindle {
+    /// Olha o aparelho de novo (o espaço livre mudou, ou o cabo saiu) e diz se
+    /// ele continua ligado.
+    fn refresh(&mut self) -> bool;
+
+    /// Apaga o que uma cópia interrompida deixou no Kindle.
+    fn remove_leftovers(&mut self);
+
+    /// Onde está o arquivo com este nome na pasta dos Livros, se há um.
+    fn existing(&self, file_name: &str) -> Option<PathBuf>;
+
+    /// Se o arquivo que já está no Kindle é o próprio `book`: a pasta de
+    /// destino pode ser o Kindle.
+    fn holds(&self, _book: &Path, _file_name: &str) -> bool {
+        false
+    }
+
+    /// Grava o Livro com este nome, no lugar do que houver.
+    fn copy(
+        &mut self,
+        source: File,
+        file_name: &str,
+        total: u64,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<PathBuf, Error>;
+
+    /// Grava a miniatura que o Kindle mostra na biblioteca.
+    fn install_thumbnail(&mut self, name: &str, image: &[u8]) -> Result<(), Error>;
+}
+
+/// Copia o Livro para o Kindle. Se o nome já existe, `choice` é a escolha já
+/// feita; sem ela, `ask` pergunta. `None` é "pular".
+pub(crate) fn send(
+    kindle: &mut dyn Kindle,
+    book: &Path,
+    choice: Option<Choice>,
+    ask: &mut dyn FnMut(&Path) -> Choice,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Option<PathBuf>, Error> {
+    let source = File::open(book).map_err(|_| Error::BookNotFound)?;
+    let total = source.metadata().map_err(|_| Error::BookNotFound)?.len();
+    let (Some(name), Some(extension)) = (book.file_stem(), book.extension()) else {
+        return Err(Error::BookNotFound);
+    };
+    let (name, extension) = (name.to_string_lossy(), extension.to_string_lossy());
+    let mut file_name = format!("{name}.{extension}");
+    if let Some(existing) = kindle.existing(&file_name) {
+        if kindle.holds(book, &file_name) {
+            return Ok(Some(existing));
+        }
+        match choice.unwrap_or_else(|| ask(&existing)) {
+            Choice::Skip => return Ok(None),
+            Choice::KeepBoth => {
+                file_name = (2..)
+                    .map(|n| format!("{name} ({n}).{extension}"))
+                    .find(|name| kindle.existing(name).is_none())
+                    .expect("há sempre um número livre");
+            }
+            Choice::Replace => {}
+        }
+    }
+    kindle.copy(source, &file_name, total, progress).map(Some)
+}
+
+/// O Kindle que aparece como unidade USB.
+pub(crate) struct Drive<'a> {
+    usb: &'a dyn Usb,
     documents: PathBuf,
     thumbnails: PathBuf,
     free: u64,
 }
 
-impl Kindle {
+impl<'a> Drive<'a> {
     /// O primeiro Kindle ligado: a unidade que tem `documents` e `system`.
-    pub fn find(usb: &dyn Usb) -> Option<Self> {
+    pub fn find(usb: &'a dyn Usb) -> Option<Self> {
         usb.volumes().into_iter().find_map(|Volume { root, free }| {
             let documents = root.join("documents");
             let system = root.join("system");
             (documents.is_dir() && system.is_dir()).then(|| Self {
+                usb,
                 documents,
                 thumbnails: system.join("thumbnails"),
                 free,
@@ -69,54 +137,56 @@ impl Kindle {
         })
     }
 
-    pub fn is_connected(&self) -> bool {
-        self.documents.is_dir()
+    fn failure(&self, error: io::Error) -> Error {
+        if !self.documents.is_dir() {
+            return Error::DeviceDisconnected;
+        }
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::DeviceFull,
+            _ => Error::destination(error, &self.documents),
+        }
+    }
+}
+
+impl Kindle for Drive<'_> {
+    fn refresh(&mut self) -> bool {
+        let Some(found) = Self::find(self.usb) else {
+            return false;
+        };
+        *self = found;
+        true
     }
 
-    /// Apaga o que uma cópia interrompida deixou no Kindle.
-    pub fn remove_leftovers(&self) {
+    fn remove_leftovers(&mut self) {
         destination::remove_temporaries(&self.documents);
         destination::remove_temporaries(&self.thumbnails);
     }
 
-    /// Copia o Livro para o Kindle. Se o nome já existe, `choice` é a escolha
-    /// já feita; sem ela, `ask` pergunta. `None` é "pular".
-    pub fn send(
-        &self,
-        book: &Path,
-        choice: Option<Choice>,
-        ask: &mut dyn FnMut(&Path) -> Choice,
+    fn existing(&self, file_name: &str) -> Option<PathBuf> {
+        let path = self.documents.join(file_name);
+        path.exists().then_some(path)
+    }
+
+    fn holds(&self, book: &Path, file_name: &str) -> bool {
+        fs::canonicalize(book).ok() == fs::canonicalize(self.documents.join(file_name)).ok()
+    }
+
+    fn copy(
+        &mut self,
+        source: File,
+        file_name: &str,
+        total: u64,
         progress: &mut dyn FnMut(u64, u64),
-    ) -> Result<Option<PathBuf>, Error> {
-        let source = File::open(book).map_err(|_| Error::BookNotFound)?;
-        let total = source.metadata().map_err(|_| Error::BookNotFound)?.len();
-        let (Some(name), Some(extension)) = (book.file_stem(), book.extension()) else {
-            return Err(Error::BookNotFound);
-        };
-        let (name, extension) = (name.to_string_lossy(), extension.to_string_lossy());
-        let mut target = self.documents.join(format!("{name}.{extension}"));
-        if target.exists() {
-            // A pasta de destino pode ser o próprio Kindle: o Livro já está lá.
-            if fs::canonicalize(book).ok() == fs::canonicalize(&target).ok() {
-                return Ok(Some(target));
-            }
-            match choice.unwrap_or_else(|| ask(&target)) {
-                Choice::Skip => return Ok(None),
-                Choice::KeepBoth => {
-                    target = destination::free_path(&self.documents, &name, &extension);
-                }
-                Choice::Replace => {}
-            }
-        }
+    ) -> Result<PathBuf, Error> {
         if total > self.free {
             return Err(Error::DeviceFull);
         }
+        let target = self.documents.join(file_name);
         write(&self.documents, &target, source, total, progress).map_err(|e| self.failure(e))?;
-        Ok(Some(target))
+        Ok(target)
     }
 
-    /// Grava a miniatura que o Kindle mostra na biblioteca.
-    pub fn install_thumbnail(&self, name: &str, image: &[u8]) -> Result<(), Error> {
+    fn install_thumbnail(&mut self, name: &str, image: &[u8]) -> Result<(), Error> {
         let target = self.thumbnails.join(name);
         fs::create_dir_all(&self.thumbnails)
             .and_then(|()| {
@@ -124,16 +194,6 @@ impl Kindle {
                 write(&self.thumbnails, &target, image, size, &mut |_, _| {})
             })
             .map_err(|e| self.failure(e))
-    }
-
-    fn failure(&self, error: io::Error) -> Error {
-        if !self.is_connected() {
-            return Error::DeviceDisconnected;
-        }
-        match error.kind() {
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::DeviceFull,
-            _ => Error::destination(error, &self.documents),
-        }
     }
 }
 

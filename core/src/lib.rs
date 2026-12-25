@@ -17,6 +17,7 @@ mod epub;
 mod error;
 mod format;
 mod metadata;
+mod mtp;
 mod natural;
 mod page;
 mod parallel;
@@ -49,11 +50,12 @@ pub use author::{Internet, Web};
 pub use book::Stage;
 pub use destination::Choice;
 use destination::Destination;
-use device::Kindle;
+use device::{Drive, Kindle};
 pub use device::{Mounted, Usb, Volume};
 pub use error::Error;
 pub use format::Format;
 pub use metadata::Details;
+pub use mtp::{Mtp, Plugged};
 pub use profile::Profile;
 pub use reading::{DoublePages, ReadingDirection};
 pub use settings::Settings;
@@ -86,7 +88,18 @@ pub enum Command {
     /// Uma pasta com CBZ ou ZIP em qualquer nível não é um Livro: entra cada
     /// arquivo, cada subpasta só de imagens e, juntas, as imagens soltas ao lado
     /// dos arquivos, menos a arte chamada `cover`, `folder` ou `poster`.
-    Add { sources: Vec<PathBuf> },
+    ///
+    /// Com `join`, o que entrou já entra como uma Junção: responde também com
+    /// [`Event::Joined`].
+    Add {
+        sources: Vec<PathBuf>,
+        #[serde(default)]
+        join: bool,
+    },
+    /// Diz quais das Fontes são pastas que dariam dois ou mais Livros, sem pôr
+    /// nada na Fila, para o usuário escolher se junta. Responde com
+    /// [`Event::Inspected`] e depois com um [`Event::ShelfCover`] por Livro.
+    Inspect { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
     /// convertido. Nenhum arquivo é apagado.
     Remove { id: BookId },
@@ -112,6 +125,15 @@ pub enum Command {
     /// Desfaz uma Junção que ainda não foi convertida: os Livros voltam como
     /// eram. Responde com [`Event::Unjoined`].
     Unjoin { id: BookId },
+    /// Marca ou desmarca "Não dividir" em uma imagem da Fonte de um Livro que
+    /// espera na Fila (a chave vem de [`Event::Images`]): marcada, a Página
+    /// dupla sai inteira e girada. Responde com [`Event::Edited`].
+    #[serde(rename_all = "camelCase")]
+    SetKeepWhole {
+        id: BookId,
+        image: String,
+        keep_whole: bool,
+    },
     /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
     ListImages { id: BookId },
     /// Pede o preview de uma imagem da Fonte de um Livro (a chave vem de
@@ -202,6 +224,18 @@ pub enum CoverChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
+    /// As pastas com vários Livros, na resposta a [`Command::Inspect`].
+    Inspected {
+        folders: Vec<Shelf>,
+    },
+    /// A imagem de um dos Livros de uma pasta: um JPEG pequeno, em base64, ou
+    /// nada se ela não pôde ser lida.
+    ShelfCover {
+        folder: PathBuf,
+        /// A posição em [`Shelf::books`].
+        book: usize,
+        jpeg: Option<String>,
+    },
     /// Também emitido quando a Fonte já esperava na Fila, com o mesmo `id`.
     Added {
         id: BookId,
@@ -275,6 +309,10 @@ pub enum Event {
         mime: &'static str,
         /// Os JPEGs das Páginas que saem dela, em base64, na ordem de leitura.
         pages: Vec<String>,
+        /// Se a imagem está marcada com "Não dividir"; `None` quando a opção
+        /// não vale para ela.
+        #[serde(rename = "keepWhole")]
+        keep_whole: Option<bool>,
     },
     /// Essa imagem não pode ser mostrada. As outras continuam valendo.
     ImagePreviewFailed {
@@ -396,6 +434,25 @@ pub enum Event {
     SettingsNotSaved {
         error: Error,
     },
+}
+
+/// Uma pasta que daria vários Livros.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shelf {
+    pub folder: PathBuf,
+    /// Os nomes dos Livros, um por Fonte, na ordem em que entrariam na Fila.
+    pub books: Vec<String>,
+    /// O que a Junção deles seria.
+    pub joined: ShelfJoin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShelfJoin {
+    /// O nome com que o Livro apareceria no Kindle.
+    pub name: String,
+    /// Os Capítulos, em ordem de leitura, pela posição em [`Shelf::books`].
+    /// A Capa é a do primeiro.
+    pub chapters: Vec<usize>,
 }
 
 /// O que se sabe de um Livro antes de convertê-lo.
@@ -535,6 +592,7 @@ pub struct Core {
     web: Option<Box<dyn Web>>,
     /// Sem isto, o núcleo não procura aparelhos.
     usb: Option<Box<dyn Usb>>,
+    mtp: Option<Box<dyn Mtp>>,
     /// Os Livros com busca em andamento, que a conversão espera.
     searching: Mutex<HashMap<BookId, usize>>,
     /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
@@ -696,6 +754,7 @@ impl Core {
             previews: preview::Previews::default(),
             web: None,
             usb: None,
+            mtp: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
             limit: SEND_TO_KINDLE_LIMIT,
@@ -725,6 +784,12 @@ impl Core {
     /// Deixa o núcleo procurar um Kindle ligado por cabo.
     pub fn with_usb(mut self, usb: impl Usb + 'static) -> Self {
         self.usb = Some(Box::new(usb));
+        self
+    }
+
+    /// Deixa o núcleo procurar também um Kindle que usa MTP (os mais novos).
+    pub fn with_mtp(mut self, mtp: impl Mtp + 'static) -> Self {
+        self.mtp = Some(Box::new(mtp));
         self
     }
 
@@ -844,12 +909,12 @@ impl Core {
     pub fn execute(&self, command: Command, mut on_event: impl FnMut(Event)) {
         match command {
             Command::Restore => self.restore(&mut on_event),
-            Command::Add { mut sources } => {
+            Command::Add { sources, join } => {
                 let mut added = Vec::new();
-                sources.sort_by(|a, b| {
-                    natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
-                });
-                for source in Source::group(sources).into_iter().flat_map(Source::unpack) {
+                for source in Source::group(sorted(sources))
+                    .into_iter()
+                    .flat_map(Source::unpack)
+                {
                     // Fora da trava: ler a Fonte pode demorar.
                     let details = Details::read(&source);
                     let (entry, saved) = self.change(|queue| queue.add(&source, details));
@@ -860,6 +925,10 @@ impl Core {
                         info: entry.info(),
                     });
                     report(saved, &mut on_event);
+                }
+                // Com um Livro só não há o que juntar.
+                if join && let Some(id) = self.join(&added, &mut on_event) {
+                    added = vec![id];
                 }
                 // Depois de todos aparecerem: a internet pode demorar.
                 self.search_online(&added, &mut on_event);
@@ -913,19 +982,9 @@ impl Core {
                 }
             }
             Command::SetCover { id, cover } => self.set_cover(id, cover, &mut on_event),
+            Command::Inspect { sources } => self.inspect(sources, &mut on_event),
             Command::Join { ids } => {
-                let (joined, saved) = self.change(|queue| queue.join(&ids));
-                let id = joined.map(|(entry, replaces)| {
-                    on_event(Event::Joined {
-                        id: entry.id,
-                        replaces,
-                        source: entry.source.path().to_path_buf(),
-                        info: entry.info(),
-                    });
-                    entry.id
-                });
-                report(saved, &mut on_event);
-                if let Some(id) = id {
+                if let Some(id) = self.join(&ids, &mut on_event) {
                     self.search_online(&[id], &mut on_event);
                 }
             }
@@ -933,6 +992,17 @@ impl Core {
                 self.correct(id, &mut on_event, |entry| entry.reorder(&parts));
             }
             Command::Unjoin { id } => self.unjoin(id, &mut on_event),
+            Command::SetKeepWhole {
+                id,
+                image,
+                keep_whole,
+            } => self.correct(id, &mut on_event, |entry| {
+                if keep_whole {
+                    entry.whole.insert(image);
+                } else {
+                    entry.whole.remove(&image);
+                }
+            }),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::PreviewImage { id, image, session } => {
                 self.preview_image(id, image, session, &mut on_event);
@@ -982,7 +1052,7 @@ impl Core {
                 Err(error) => on_event(Event::Rejected { error }),
             },
             Command::DetectKindle => on_event(Event::Kindle {
-                connected: self.kindle().is_some(),
+                connected: self.kindle_connected(),
             }),
             Command::SendByCable { ids } => self.send_by_cable(&ids, &mut on_event),
             Command::ResolveConflict {
@@ -1062,6 +1132,68 @@ impl Core {
         }
     }
 
+    /// A Junção dos Livros pedidos; `None` se não há o que juntar.
+    fn join(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) -> Option<BookId> {
+        let (joined, saved) = self.change(|queue| queue.join(ids));
+        let id = joined.map(|(entry, replaces)| {
+            on_event(Event::Joined {
+                id: entry.id,
+                replaces,
+                source: entry.source.path().to_path_buf(),
+                info: entry.info(),
+            });
+            entry.id
+        });
+        report(saved, on_event);
+        id
+    }
+
+    fn inspect(&self, sources: Vec<PathBuf>, on_event: &mut dyn FnMut(Event)) {
+        let mut folders = Vec::new();
+        let mut covers = Vec::new();
+        for path in sorted(sources) {
+            if !path.is_dir() {
+                continue;
+            }
+            let sources = Source::Path(path.clone()).unpack();
+            if sources.len() < 2 {
+                continue;
+            }
+            // Os ids só distinguem as Fontes entre si: nada entra na Fila.
+            let parts: Vec<source::Part> = (0..)
+                .zip(&sources)
+                .map(|(id, source)| {
+                    queue::Entry::waiting(id, source.clone(), Details::read(source))
+                })
+                .flat_map(|entry| entry.parts())
+                .collect();
+            let mut joined = parts.clone();
+            queue::reading_order(&mut joined, |part| &part.source);
+            folders.push(Shelf {
+                folder: path.clone(),
+                books: parts.iter().map(|part| part.details.name()).collect(),
+                joined: ShelfJoin {
+                    name: Details::joined(&joined).name(),
+                    chapters: joined.iter().map(|part| part.id as usize).collect(),
+                },
+            });
+            covers.push((path, sources));
+        }
+        on_event(Event::Inspected { folders });
+        // Os nomes já estão na tela: as imagens chegam uma a uma.
+        let direction = settings::load(&self.folders.data).reading_direction;
+        for (folder, sources) in covers {
+            for (book, source) in sources.iter().enumerate() {
+                let jpeg = preview(|| page_thumbnail(&mut Pages::open(source)?, 0, direction));
+                on_event(Event::ShelfCover {
+                    folder: folder.clone(),
+                    book,
+                    jpeg: jpeg.ok().map(|jpeg| BASE64.encode(jpeg)),
+                });
+            }
+        }
+    }
+
     fn unjoin(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
         let (entries, saved) = self.change(|queue| queue.unjoin(id));
         if let Some(entries) = entries {
@@ -1132,10 +1264,7 @@ impl Core {
             if matches!(asked, Some(CoverChoice::Page { .. })) && found.is_none() {
                 return Err(Error::SourceNotFound);
             }
-            let (name, data) = pages.read(found.unwrap_or(0))?;
-            // Só a imagem em paisagem pede saber como é o resto do livro.
-            let whole = page::is_landscape(&data) && book::is_landscape_book(&mut pages);
-            page::thumbnail(&name, &data, (!whole).then_some(direction))
+            page_thumbnail(&mut pages, found.unwrap_or(0), direction)
         });
         on_event(match jpeg {
             Ok(jpeg) => Event::Thumbnail {
@@ -1456,6 +1585,7 @@ impl Core {
                     details: &next.details,
                     cover: next.cover.as_deref(),
                     external_cover: external_cover.as_deref(),
+                    whole: &next.whole,
                 },
                 options,
                 self.limit,
@@ -1519,8 +1649,22 @@ impl Core {
         question.answer.take().unwrap_or((Choice::Skip, false))
     }
 
-    fn kindle(&self) -> Option<Kindle> {
-        Kindle::find(self.usb.as_deref()?)
+    fn drive(&self) -> Option<Drive<'_>> {
+        Drive::find(self.usb.as_deref()?)
+    }
+
+    /// Se há um Kindle no cabo, sem abrir uma conversa com o MTP.
+    fn kindle_connected(&self) -> bool {
+        self.drive().is_some() || self.mtp.as_deref().is_some_and(mtp::connected)
+    }
+
+    /// A unidade USB vem antes: é a que não depende de mais ninguém.
+    fn kindle(&self) -> Result<Box<dyn Kindle + '_>, Error> {
+        if let Some(drive) = self.drive() {
+            return Ok(Box::new(drive));
+        }
+        let mtp = self.mtp.as_deref().ok_or(Error::NoKindle)?;
+        Ok(Box::new(mtp::Device::open(mtp)?))
     }
 
     fn send_by_cable(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
@@ -1538,27 +1682,26 @@ impl Core {
                 .filter(|(_, book)| kindle_format(book))
                 .collect()
         };
-        let Some(kindle) = self.kindle() else {
-            return on_event(Event::Rejected {
-                error: Error::NoKindle,
-            });
+        let mut kindle = match self.kindle() {
+            Ok(kindle) => kindle,
+            Err(error) => return on_event(Event::Rejected { error }),
         };
         kindle.remove_leftovers();
         let (mut for_all, mut sent) = (None, 0);
         for (id, book) in books {
-            // Procurado de novo: o espaço livre mudou, ou o cabo saiu.
-            let Some(kindle) = self.kindle() else {
+            if !kindle.refresh() {
                 on_event(Event::SendFailed {
                     id,
                     error: Error::DeviceDisconnected,
                 });
                 continue;
-            };
+            }
             let total = book.metadata().map_or(0, |m| m.len());
             on_event(Event::Sending { id, done: 0, total });
             // A pergunta e o progresso usam o mesmo destino dos eventos.
             let events = std::cell::RefCell::new(&mut *on_event);
-            let result = kindle.send(
+            let result = device::send(
+                &mut *kindle,
                 &book,
                 for_all,
                 &mut |existing| {
@@ -1586,10 +1729,10 @@ impl Core {
                 Err(error) => Event::SendFailed { id, error },
             });
         }
-        on_event(Event::SendFinished {
-            sent,
-            connected: self.kindle().is_some(),
-        });
+        let connected = kindle.refresh();
+        // Fecha a conversa MTP antes de dizer que já pode desconectar.
+        drop(kindle);
+        on_event(Event::SendFinished { sent, connected });
     }
 
     fn destination(&self) -> Destination {
@@ -1660,6 +1803,28 @@ impl Core {
 }
 
 /// Um pânico ao ler uma Fonte estranha é falha só desta prévia.
+/// A miniatura de uma imagem da Fonte como ficaria de Capa.
+fn page_thumbnail(
+    pages: &mut Pages,
+    page: usize,
+    direction: ReadingDirection,
+) -> Result<Vec<u8>, Error> {
+    // Uma Fonte sem imagens não tem o que mostrar.
+    if pages.len() == 0 {
+        return Err(Error::SourceNotFound);
+    }
+    let (name, data) = pages.read(page)?;
+    // Só a imagem em paisagem pede saber como é o resto do livro.
+    let whole = page::is_landscape(&data) && book::is_landscape_book(pages);
+    page::thumbnail(&name, &data, (!whole).then_some(direction))
+}
+
+/// Os caminhos de um gesto em ordem natural.
+fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort_by(|a, b| natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy()));
+    paths
+}
+
 fn preview<T>(read: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Error::UnsupportedSource))
 }

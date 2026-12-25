@@ -30,6 +30,7 @@ struct Shown {
     original: String,
     mime: &'static str,
     pages: Vec<String>,
+    keep_whole: Option<bool>,
 }
 
 struct Open {
@@ -73,12 +74,14 @@ impl Core {
                 original,
                 mime,
                 pages,
+                keep_whole,
             })) => Event::Preview {
                 id,
                 image,
                 original,
                 mime,
                 pages,
+                keep_whole,
             },
             // O preview foi fechado: não há a quem responder.
             Ok(None) => return,
@@ -146,14 +149,16 @@ impl Core {
                 }
             }
         };
-        let shown = current.render(image);
+        // Lido a cada imagem: a marca muda sem medir o Livro de novo.
+        let marked = (self.queue().get(id)).is_some_and(|e| e.whole.contains(image));
+        let shown = current.render(image, marked);
         *open = (!previews.is_closed(session)).then_some(current);
         shown.map(Some)
     }
 }
 
 impl Open {
-    fn render(&mut self, image: &str) -> Result<Shown, Error> {
+    fn render(&mut self, image: &str, marked: bool) -> Result<Shown, Error> {
         let index = (0..self.pages.len())
             .find(|&i| self.pages.key(i).0 == image)
             .ok_or(Error::SourceNotFound)?;
@@ -163,11 +168,15 @@ impl Open {
             .map_or("application/octet-stream", |f: ImageFormat| {
                 f.to_mime_type()
             });
-        let pages = self.treatment.pages(&name, data)?;
+        let keep_whole = self.treatment.may_keep_whole(&data).then_some(marked);
+        let pages = self
+            .treatment
+            .pages(&name, data, keep_whole == Some(true))?;
         Ok(Shown {
             original,
             mime,
             pages: pages.iter().map(|page| BASE64.encode(&page.jpeg)).collect(),
+            keep_whole,
         })
     }
 }

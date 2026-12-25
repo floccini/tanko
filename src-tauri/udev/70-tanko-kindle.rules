@@ -1,0 +1,2 @@
+# Deixa quem está no computador abrir o Kindle MTP sem ser administrador.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1949", ATTR{idProduct}=="9981", TAG+="uaccess"

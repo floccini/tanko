@@ -34,6 +34,8 @@ import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { ProgressBar } from "./ProgressBar";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
+import { ShelfDialog } from "./ShelfDialog";
+import { useShelves } from "./shelves";
 import { checkbox, primary, quiet } from "./styles";
 import { UpdateNotice } from "./UpdateNotice";
 
@@ -73,6 +75,7 @@ export function App() {
   const [editing, setEditing] = useState<number | null>(null);
   const [previewing, setPreviewing] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
+  const shelves = useShelves();
 
   // Ao fim de uma conversão, os Concluídos aparecem mesmo que ainda haja uma
   // Fila comprida acima deles.
@@ -136,11 +139,15 @@ export function App() {
         case "measuring":
         case "kindle":
           break;
+        case "inspected":
+        case "shelfCover":
+          shelves.receive(event);
+          break;
         default:
           dispatch(event);
       }
     },
-    [notice, cable.receive],
+    [notice, cable.receive, shelves.receive],
   );
 
   const send = useCallback(
@@ -177,12 +184,33 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
+  // Pastas com vários Livros perguntam antes; o resto entra direto.
   const add = useCallback(
     (sources: string[]) => {
-      if (sources.length > 0) void send({ type: "add", sources });
+      if (sources.length === 0) return;
+      let answered = false;
+      const enter = (paths: string[]) => {
+        answered = true;
+        if (paths.length > 0) void send({ type: "add", sources: paths });
+      };
+      void send({ type: "inspect", sources }, (event) => {
+        if (event.type !== "inspected") return;
+        const asked = new Set(event.folders.map((shelf) => shelf.folder));
+        enter(sources.filter((source) => !asked.has(source)));
+      }).then(() => {
+        // Sem resposta do núcleo, a adição não se perde.
+        if (!answered) enter(sources);
+      });
     },
     [send],
   );
+
+  function answerShelf(join: boolean | null) {
+    const [shelf] = shelves.pending;
+    if (!shelf) return;
+    shelves.drop(shelf.folder);
+    if (join !== null) void send({ type: "add", sources: [shelf.folder], join });
+  }
 
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
@@ -638,6 +666,13 @@ export function App() {
           />
         </ErrorBoundary>
       )}
+      {shelves.pending[0] && !conflict && (
+        <ShelfDialog
+          key={shelves.pending[0].folder}
+          shelf={shelves.pending[0]}
+          onChoose={answerShelf}
+        />
+      )}
       {previewed && choices && (
         <ErrorBoundary
           key={previewed.id}
@@ -648,6 +683,9 @@ export function App() {
           <Preview
             book={previewed}
             direction={choices.readingDirection}
+            onKeepWhole={(image, keepWhole) =>
+              send({ type: "setKeepWhole", id: previewed.id, image, keepWhole })
+            }
             onClose={() => setPreviewing(null)}
           />
         </ErrorBoundary>

@@ -1,7 +1,8 @@
 import { Button } from "@base-ui/react/button";
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Dialog } from "@base-ui/react/dialog";
 import { Progress } from "@base-ui/react/progress";
-import { ChevronLeft, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -15,10 +16,10 @@ import {
 import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
-import { quiet } from "./styles";
+import { checkbox, quiet } from "./styles";
 
 type Shown =
-  | { image: string; original: string; pages: string[] }
+  | { image: string; original: string; pages: string[]; keepWhole: boolean | null }
   | { image: string; error: CoreError };
 
 /** Cresce a cada preview aberto, mesmo depois de a tela ser recarregada. */
@@ -35,6 +36,7 @@ function usePreview(id: number, index: number) {
   const [measuring, setMeasuring] = useState<{ done: number; total: number } | null>(null);
   const wanted = useRef<string>(undefined);
   const load = useRef(() => {});
+  const reload = useRef(() => {});
 
   wanted.current = images?.[index]?.key;
 
@@ -44,11 +46,14 @@ function usePreview(id: number, index: number) {
     let open = true;
     let busy = false;
     let answered: string | undefined;
+    // Uma marca mudou com um pedido em andamento: a resposta dele é velha.
+    let outdated = false;
 
     async function next() {
       const image = wanted.current;
       if (!open || busy || image === undefined || image === answered) return;
       busy = true;
+      outdated = false;
       let answer: Shown | undefined;
       await execute({ type: "previewImage", id, image, session }, (event: CoreEvent) => {
         if (!open) return;
@@ -59,6 +64,7 @@ function usePreview(id: number, index: number) {
             image,
             original: `data:${event.mime};base64,${event.original}`,
             pages: event.pages.map(jpeg),
+            keepWhole: event.keepWhole,
           };
         }
         if (event.type === "imagePreviewFailed") answer = { image, error: event.error };
@@ -67,7 +73,7 @@ function usePreview(id: number, index: number) {
       });
       busy = false;
       // Sem resposta, o Livro saiu da Fila: não adianta pedir de novo.
-      answered = image;
+      answered = outdated ? undefined : image;
       if (!open) return;
       setMeasuring(null);
       if (answer) setShown(answer);
@@ -75,6 +81,11 @@ function usePreview(id: number, index: number) {
     }
 
     load.current = () => void next();
+    reload.current = () => {
+      answered = undefined;
+      outdated = true;
+      void next();
+    };
     listImages(id).then(
       (found) => open && setImages(found),
       () => open && setImages(null),
@@ -87,19 +98,20 @@ function usePreview(id: number, index: number) {
 
   useEffect(() => load.current(), [images, index]);
 
-  return { images, shown, measuring };
+  return { images, shown, measuring, reload };
 }
 
 type Props = {
   book: QueuedBook;
   direction: ReadingDirection;
+  onKeepWhole: (image: string, keepWhole: boolean) => Promise<void>;
   onClose: () => void;
 };
 
 /** Cada imagem da Fonte ao lado das Páginas que vão sair dela. */
-export function Preview({ book, direction, onClose }: Props) {
+export function Preview({ book, direction, onKeepWhole, onClose }: Props) {
   const [index, setIndex] = useState(0);
-  const { images, shown, measuring } = usePreview(book.id, index);
+  const { images, shown, measuring, reload } = usePreview(book.id, index);
   const count = images?.length ?? 0;
   const image = images?.[index];
   // Enquanto a imagem pedida não chega, a anterior fica na tela, apagada.
@@ -107,6 +119,11 @@ export function Preview({ book, direction, onClose }: Props) {
   const rtl = direction === "rtl";
 
   const go = (to: number) => setIndex(Math.max(0, Math.min(to, count - 1)));
+
+  async function keepWhole(image: string, keep: boolean) {
+    await onKeepWhole(image, keep);
+    reload.current();
+  }
 
   // As setas seguem o Sentido de leitura: no mangá, a próxima está à esquerda.
   function keys(event: React.KeyboardEvent) {
@@ -199,6 +216,21 @@ export function Preview({ book, direction, onClose }: Props) {
                     </figure>
                   ))}
                 </div>
+                {shown.keepWhole !== null && (
+                  <label className="flex cursor-pointer items-center justify-center gap-2 text-sm">
+                    <Checkbox.Root
+                      checked={shown.keepWhole}
+                      disabled={stale}
+                      onCheckedChange={(keep) => void keepWhole(shown.image, keep)}
+                      className={checkbox}
+                    >
+                      <Checkbox.Indicator>
+                        <Check aria-hidden className="size-4" />
+                      </Checkbox.Indicator>
+                    </Checkbox.Root>
+                    {texts.preview.keepWhole}
+                  </label>
+                )}
               </Side>
             </div>
           )}

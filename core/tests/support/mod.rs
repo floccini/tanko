@@ -36,7 +36,13 @@ pub fn run(core: &Core, command: Command) -> Vec<Event> {
 
 pub fn add(core: &Core, sources: &[&Path]) -> Vec<Event> {
     let sources = sources.iter().map(|s| s.to_path_buf()).collect();
-    run(core, Command::Add { sources })
+    run(
+        core,
+        Command::Add {
+            sources,
+            join: false,
+        },
+    )
 }
 
 pub fn convert_queue(core: &Core) -> Vec<Event> {

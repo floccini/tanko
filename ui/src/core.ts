@@ -200,11 +200,29 @@ export type CoreEvent =
 
 export const openSendToKindle = () => invoke<void>("open_send_to_kindle");
 
-/** Rejeita só quando o próprio comando não roda; a falha de um Livro é um evento. */
+/**
+ * Só termina depois de `onEvent` receber todos os eventos. O Tauri entrega os
+ * grandes, como os que levam imagens, por outro caminho, e a resposta do comando
+ * pode chegar antes deles.
+ *
+ * Rejeita só quando o próprio comando não roda; a falha de um Livro é um evento.
+ */
 export async function execute(command: CoreCommand, onEvent: (event: CoreEvent) => void) {
   const channel = new Channel<CoreEvent>();
-  channel.onmessage = onEvent;
-  await invoke("execute", { command, onEvent: channel });
+  let received = 0;
+  let sent: number | undefined;
+  let arrived = () => {};
+  const all = new Promise<void>((resolve) => (arrived = resolve));
+  channel.onmessage = (event) => {
+    try {
+      onEvent(event);
+    } finally {
+      received += 1;
+      if (received === sent) arrived();
+    }
+  };
+  sent = await invoke<number>("execute", { command, onEvent: channel });
+  if (received < sent) await all;
 }
 
 /** Um comando com uma só resposta. */

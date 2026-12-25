@@ -459,7 +459,7 @@ fn the_kindle_index_lists_chapters_and_not_pages() {
 }
 
 #[test]
-fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
+fn an_epub_over_200_mb_comes_out_in_parts_that_send_to_kindle_takes() {
     // O que vem depois do fim do JPEG é ignorado ao ler, mas pesa no arquivo.
     let mut heavy = jpeg(10);
     heavy.resize(101 * 1000 * 1000, 0);
@@ -468,7 +468,13 @@ fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
 
     let events = sandbox.convert_to(&source, Format::Epub);
 
-    assert_eq!(send_to_kindle(&events), Some(SendToKindle::TooLarge));
+    assert_eq!(send_to_kindle(&events), Some(SendToKindle::Accepted));
+    let books = sandbox.books();
+    let parts = ["pesado (1 de 2).epub", "pesado (2 de 2).epub"];
+    assert_eq!(Sandbox::files_in(&books), parts);
+    for part in parts {
+        assert!(std::fs::metadata(books.join(part)).unwrap().len() <= 200 * 1000 * 1000);
+    }
 }
 
 #[test]

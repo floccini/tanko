@@ -21,6 +21,7 @@ use crate::{
     page,
     profile::{self, Profile},
     source::{Pages, Source},
+    split::{self, Block, PAGE_OVERHEAD},
 };
 
 /// Apaga o que uma conversão interrompida deixou pelo caminho: a área de
@@ -137,7 +138,8 @@ impl Meter<'_> {
 
 /// Um Livro gravado.
 pub struct Made {
-    pub path: PathBuf,
+    /// Um arquivo, ou um por Parte, em ordem.
+    pub files: Vec<PathBuf>,
     /// Imagens que ficaram de fora, em ordem de leitura.
     pub missing: Vec<String>,
 }
@@ -167,13 +169,18 @@ pub struct Book<'a> {
 
 /// Quantas imagens da Fonte a estimativa converte, no máximo.
 const SAMPLES: usize = 16;
-/// O que cada Página leva no EPUB além da imagem: o XHTML e os cabeçalhos.
-const PAGE_OVERHEAD: u64 = 1024;
+
+/// O tamanho previsto de um EPUB, antes da conversão. É aproximado.
+pub struct Size {
+    pub bytes: u64,
+    /// Uma entrada por imagem da Fonte, todas com o tamanho médio.
+    pub blocks: Vec<Block>,
+}
 
 /// O tamanho aproximado do EPUB, sem gravar nada: converte na memória algumas
 /// imagens espalhadas pela Fonte e estende a média às outras. Uma imagem que
 /// não abre fica fora da conta.
-pub fn estimate_epub(source: &Source, options: &Options) -> Result<u64, Error> {
+pub fn estimate_epub(source: &Source, options: &Options) -> Result<Size, Error> {
     let &Options {
         profile,
         adjustments,
@@ -226,16 +233,46 @@ pub fn estimate_epub(source: &Source, options: &Options) -> Result<u64, Error> {
     if read == 0 {
         return Err(Error::NoReadableImages { names });
     }
-    Ok(bytes * count as u64 / read)
+    let average = bytes / read;
+    let mut chapters = HashSet::new();
+    let blocks = (0..count)
+        .map(|index| Block {
+            bytes: average,
+            opens_chapter: pages
+                .chapter(index)
+                .is_some_and(|chapter| chapters.insert(chapter.clone())),
+        })
+        .collect();
+    Ok(Size {
+        bytes: bytes * count as u64 / read,
+        blocks,
+    })
 }
 
-/// `None` se o usuário pulou o Livro porque o arquivo já existia.
+/// Uma Página já tratada, guardada na área de trabalho até o Livro ser gravado.
+struct Spooled {
+    path: PathBuf,
+    width: u32,
+    height: u32,
+}
+
+/// O que uma imagem da Fonte põe no Livro.
+struct Image {
+    pages: Vec<Spooled>,
+    /// O Capítulo que começa aqui.
+    chapter: Option<String>,
+}
+
+/// `None` se o usuário pulou o Livro porque o arquivo já existia. Um EPUB que
+/// passaria de `limit` bytes sai em Partes.
+#[allow(clippy::too_many_arguments)]
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     destination: &Destination,
     book: &Book,
     options: &Options,
+    limit: u64,
     on_progress: &mut dyn FnMut(Stage, u8),
     ask: &mut dyn FnMut(&Path) -> Choice,
 ) -> Result<Option<Made>, Error> {
@@ -253,23 +290,18 @@ pub fn make(
     // Pergunta antes de converter, para "pular" não custar a conversão.
     destination.prepare()?;
     let name = destination::file_name(&title);
-    let target = destination
-        .dir
-        .join(format!("{name}.{}", format.extension()));
-    let choice = target.exists().then(|| ask(&target));
+    let existing = destination.existing(&name, format);
+    let choice = existing.first().map(|file| ask(file));
     if choice == Some(Choice::Skip) {
         return Ok(None);
     }
 
     let work = WorkDir::new(&folders.work)?;
-    let epub_path = work.0.join("livro.epub");
     // No "Original" as imagens ficam como são, e o Livro declara a tela padrão.
     let screen = profile
         .screen
         .or(profile::default().screen)
         .expect("o Perfil padrão tem tela");
-    let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
-    let mut epub = EpubWriter::new(out, screen, direction)?;
     // O contraste é medido no Livro inteiro antes da primeira Página, para
     // sair igual em todas.
     let measure = adjustments.contrast && profile.screen.is_some();
@@ -278,7 +310,8 @@ pub fn make(
     let unpack = usize::from(measure || pages.needs_unpacking());
     let convert = if profile.screen.is_some() { 3 } else { 1 };
     let write = match format {
-        Format::Epub => 0,
+        // Juntar as Páginas no arquivo, ou nos das Partes.
+        Format::Epub => 1,
         _ if profile.screen.is_some() => 3,
         _ => 6,
     };
@@ -338,6 +371,8 @@ pub fn make(
     // Segue até o fim para o usuário saber de todas as imagens de uma vez.
     let mut missing = Vec::new();
     let mut chapters = HashSet::new();
+    let (mut images, mut blocks) = (Vec::new(), Vec::new());
+    let mut spooled = 0;
     for page in 0..pages.len() {
         let chosen = book.cover == Some(pages.key(page).0.as_str());
         let mut cover = None;
@@ -362,12 +397,12 @@ pub fn make(
                     first_cover = cover;
                 }
                 // Só aqui, para o Capítulo apontar para uma Página que existe.
-                if let Some(chapter) = pages.chapter(page)
-                    && chapters.insert(chapter.clone())
-                {
-                    chapter.1.hash(&mut hash);
-                    epub.chapter(&chapter.1);
-                }
+                let chapter = pages
+                    .chapter(page)
+                    .filter(|chapter| chapters.insert((*chapter).clone()))
+                    .map(|chapter| chapter.1.clone());
+                chapter.hash(&mut hash);
+                let (mut bytes, mut kept) = (0, Vec::new());
                 for page::Page {
                     jpeg,
                     width,
@@ -375,8 +410,24 @@ pub fn make(
                 } in views
                 {
                     jpeg.hash(&mut hash);
-                    epub.page(&jpeg, width, height)?;
+                    bytes += jpeg.len() as u64 + PAGE_OVERHEAD;
+                    let path = work.0.join(format!("{spooled}.jpg"));
+                    spooled += 1;
+                    fs::write(&path, jpeg).map_err(Error::write)?;
+                    kept.push(Spooled {
+                        path,
+                        width,
+                        height,
+                    });
                 }
+                blocks.push(Block {
+                    bytes,
+                    opens_chapter: chapter.is_some(),
+                });
+                images.push(Image {
+                    pages: kept,
+                    chapter,
+                });
             }
             Err(Error::CorruptImages { names }) => missing.extend(names),
             Err(error) => return Err(error),
@@ -395,33 +446,97 @@ pub fn make(
         .and_then(|path| std::fs::read(path).ok())
         .and_then(|data| render("Capa", data, page::Shows::External).ok())
         .and_then(|views| views.into_iter().next());
-    if let Some(cover) = external_cover.or(chosen_cover).or(first_cover) {
-        cover.jpeg.hash(&mut hash);
-        epub.cover(cover.jpeg);
+    let mut cover = external_cover
+        .or(chosen_cover)
+        .or(first_cover)
+        .map(|cover| cover.jpeg);
+    cover.hash(&mut hash);
+    let id = format!("urn:tanko:{:016x}", hash.finish());
+
+    // Só o EPUB é dividido: os outros Formatos vão por cabo, sem limite.
+    let starts = if format == Format::Epub {
+        // Sem Capa renderizada, a primeira Página faz o papel dela.
+        let cover_size = cover.as_ref().map_or_else(
+            || blocks.first().map_or(0, |block| block.bytes),
+            |jpeg| jpeg.len() as u64,
+        );
+        split::plan(&blocks, split::budget(limit, cover_size))
+    } else {
+        vec![0]
+    };
+    let count = starts.len();
+    // Todas as Partes têm a mesma Capa, mesmo quando é a primeira Página.
+    if count > 1
+        && cover.is_none()
+        && let Some(first) = images.first().and_then(|image| image.pages.first())
+    {
+        cover = Some(fs::read(&first.path).map_err(Error::write)?);
     }
-    if !book.details.series.is_empty() {
-        epub.series(&book.details.series, book.details.volume);
+    let mut built = Vec::new();
+    let mut images = images.into_iter();
+    // O Capítulo em que a leitura está, para a Parte que começa no meio dele.
+    let mut reading = None;
+    for (index, &start) in starts.iter().enumerate() {
+        let number = index + 1;
+        let end = starts.get(number).copied().unwrap_or(blocks.len());
+        let path = work.0.join(format!("livro-{number}.epub"));
+        let out = BufWriter::new(File::create(&path).map_err(Error::write)?);
+        let mut epub = EpubWriter::new(out, screen, direction)?;
+        for (position, image) in images.by_ref().take(end - start).enumerate() {
+            match image.chapter {
+                Some(label) => {
+                    epub.chapter(&label);
+                    reading = Some(label);
+                }
+                None if position == 0 => {
+                    if let Some(label) = &reading {
+                        epub.chapter(label);
+                    }
+                }
+                None => {}
+            }
+            for page in image.pages {
+                let jpeg = fs::read(&page.path).map_err(Error::write)?;
+                epub.page(&jpeg, page.width, page.height)?;
+                // Já está no EPUB; não precisa ocupar o disco duas vezes.
+                let _ = fs::remove_file(&page.path);
+            }
+            // Nos outros Formatos este EPUB é só o começo da gravação.
+            if format == Format::Epub {
+                meter.advance(write);
+            }
+        }
+        if let Some(cover) = &cover {
+            epub.cover(cover.clone());
+        }
+        if !book.details.series.is_empty() {
+            epub.series(&book.details.series, book.details.volume);
+        }
+        epub.author(&book.details.author);
+        if count == 1 {
+            epub.finish(&title, &id)?;
+        } else {
+            let title = format!("{title} ({number}/{count})");
+            epub.finish(&title, &format!("{id}-{number}"))?;
+        }
+        built.push(path);
     }
-    epub.author(&book.details.author);
-    epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
     // O EPUB é o próprio Livro; os outros Formatos saem dele.
-    let built = if format == Format::Epub {
-        epub_path
-    } else {
-        let built = work.0.join(format!("livro.{}", format.extension()));
+    if format != Format::Epub {
+        let converted = work.0.join(format!("livro.{}", format.extension()));
         let (start, budget) = (meter.done, pages.len() * write);
         converter.convert(
-            &epub_path,
-            &built,
+            &built[0],
+            &converted,
             format == Format::Azw3,
             &mut |done, total| meter.at(start + budget * done / total.max(1)),
         )?;
-        built
-    };
-    let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
-    if path.is_some() {
+        built = vec![converted];
+    }
+    let files = destination.publish(&built, &name, format, choice, ask)?;
+    if files.is_some() {
         meter.finish();
     }
-    Ok(path.map(|path| Made { path, missing }))
+    Ok(files.map(|files| Made { files, missing }))
 }

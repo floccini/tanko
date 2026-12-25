@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Format};
 
 /// Deixa folga, nos 255 que o sistema aceita, para " (99).mobi".
 const MAX_NAME_BYTES: usize = 200;
@@ -126,6 +126,26 @@ pub fn free_path(dir: &Path, name: &str, extension: &str) -> PathBuf {
     }
 }
 
+/// Se `file` é uma das Partes de um Livro: "Nome (1 de 3).epub".
+fn is_part(file: &str, name: &str, extension: &str) -> bool {
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    file.strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix(" ("))
+        .and_then(|rest| rest.strip_suffix(extension))
+        .and_then(|rest| rest.strip_suffix(")."))
+        .and_then(|rest| rest.split_once(" de "))
+        .is_some_and(|(part, total)| number(part) && number(total))
+}
+
+/// Como o sistema compara nomes de arquivo.
+fn folded(name: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
+    } else {
+        name.into()
+    }
+}
+
 impl Destination {
     pub fn prepare(&self) -> Result<(), Error> {
         if self.create {
@@ -134,33 +154,132 @@ impl Destination {
         check(&self.dir)
     }
 
-    /// Grava como temporário na própria pasta e renomeia só no fim. `choice` é
-    /// a escolha já feita; sem ela, um arquivo que apareceu nesse meio-tempo
-    /// é perguntado. `None` é "pular".
+    /// Os arquivos que já são o Livro `name`: o inteiro e, no EPUB, as Partes.
+    pub fn existing(&self, name: &str, format: Format) -> Vec<PathBuf> {
+        let extension = format.extension();
+        let whole = self.dir.join(format!("{name}.{extension}"));
+        let mut files = Vec::new();
+        if format == Format::Epub {
+            let name = folded(name);
+            for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+                let file = folded(&entry.file_name().to_string_lossy());
+                if is_part(&file, &name, extension) && entry.path().is_file() {
+                    files.push(entry.path());
+                }
+            }
+            files.sort();
+        }
+        if whole.exists() {
+            files.insert(0, whole);
+        }
+        files
+    }
+
+    /// Primeiro nome livre: "Nome (2)", "Nome (3)"...
+    fn free_name(&self, name: &str, format: Format) -> String {
+        let mut n = 2;
+        loop {
+            let name = format!("{name} ({n})");
+            if self.existing(&name, format).is_empty() {
+                return name;
+            }
+            n += 1;
+        }
+    }
+
+    /// Grava tudo como temporário na própria pasta e renomeia só no fim: ou
+    /// entram todas as Partes, ou nenhuma. `choice` é a escolha já feita; sem
+    /// ela, um arquivo que apareceu nesse meio-tempo é perguntado. `None` é
+    /// "pular".
     pub fn publish(
         &self,
-        built: &Path,
+        built: &[PathBuf],
         name: &str,
-        extension: &str,
+        format: Format,
         choice: Option<Choice>,
         ask: &mut dyn FnMut(&Path) -> Choice,
-    ) -> Result<Option<PathBuf>, Error> {
+    ) -> Result<Option<Vec<PathBuf>>, Error> {
         let failed = |e| Error::destination(e, &self.dir);
-        let partial = temporary(&self.dir).map_err(failed)?;
-        let result = fs::copy(built, &partial).and_then(|_| {
-            let target = self.dir.join(format!("{name}.{extension}"));
-            let choice = choice.or_else(|| target.exists().then(|| ask(&target)));
-            let path = match choice {
-                Some(Choice::Skip) => return Ok(None),
-                Some(Choice::KeepBoth) if target.exists() => free_path(&self.dir, name, extension),
-                _ => target,
-            };
-            fs::rename(&partial, &path)?;
-            Ok(Some(path))
-        });
+        let mut partials = Vec::new();
+        let result = built
+            .iter()
+            .try_for_each(|file| {
+                partials.push(temporary(&self.dir)?);
+                fs::copy(file, &partials[partials.len() - 1]).map(drop)
+            })
+            .and_then(|()| {
+                let existing = self.existing(name, format);
+                let choice = choice.or_else(|| existing.first().map(|file| ask(file)));
+                let (name, old) = match choice {
+                    Some(Choice::Skip) => return Ok(None),
+                    Some(Choice::KeepBoth) if !existing.is_empty() => {
+                        (self.free_name(name, format), Vec::new())
+                    }
+                    _ => (name.to_string(), existing),
+                };
+                let extension = format.extension();
+                let count = partials.len();
+                let targets: Vec<PathBuf> = (1..=count)
+                    .map(|number| {
+                        self.dir.join(if count == 1 {
+                            format!("{name}.{extension}")
+                        } else {
+                            format!("{name} ({number} de {count}).{extension}")
+                        })
+                    })
+                    .collect();
+                self.swap(&partials, &targets, &old)?;
+                Ok(Some(targets))
+            });
         if !matches!(result, Ok(Some(_))) {
-            let _ = fs::remove_file(&partial);
+            for partial in &partials {
+                let _ = fs::remove_file(partial);
+            }
         }
         result.map_err(failed)
+    }
+
+    /// Põe cada cópia no lugar dela e apaga o Livro antigo. Se uma não entrar,
+    /// as que entraram saem e o antigo volta.
+    fn swap(&self, partials: &[PathBuf], targets: &[PathBuf], old: &[PathBuf]) -> io::Result<()> {
+        let mut aside = Vec::new();
+        let mut placed = 0;
+        let result = old
+            .iter()
+            .filter(|file| file.is_file())
+            .try_for_each(|file| {
+                let kept = temporary(&self.dir)?;
+                fs::rename(file, &kept).inspect_err(|_| {
+                    let _ = fs::remove_file(&kept);
+                })?;
+                aside.push((kept, file));
+                Ok::<_, io::Error>(())
+            })
+            .and_then(|()| {
+                partials
+                    .iter()
+                    .zip(targets)
+                    .try_for_each(|(partial, target)| {
+                        fs::rename(partial, target)?;
+                        placed += 1;
+                        Ok(())
+                    })
+            });
+        match &result {
+            Ok(()) => {
+                for (kept, _) in aside {
+                    let _ = fs::remove_file(kept);
+                }
+            }
+            Err(_) => {
+                for target in &targets[..placed] {
+                    let _ = fs::remove_file(target);
+                }
+                for (kept, file) in aside {
+                    let _ = fs::rename(kept, file);
+                }
+            }
+        }
+        result
     }
 }

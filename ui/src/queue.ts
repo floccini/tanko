@@ -4,7 +4,7 @@ import type { BookEvent, CoreError, Info, SendToKindle, Stage } from "./core";
 export type BookState =
   | { step: "waiting" }
   | { step: "converting"; stage: Stage | null; percent: number }
-  | { step: "done"; book: string; sendToKindle: SendToKindle; missing: string[] }
+  | { step: "done"; book: string; bookParts: string[]; sendToKindle: SendToKindle; missing: string[] }
   | { step: "skipped" }
   | { step: "failed"; error: CoreError };
 
@@ -66,6 +66,7 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
       const state: BookState = {
         step: "done",
         book: event.book,
+        bookParts: event.bookParts,
         sendToKindle: event.sendToKindle,
         missing: event.missing,
       };

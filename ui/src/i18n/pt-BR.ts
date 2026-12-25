@@ -85,12 +85,9 @@ export const texts = {
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
-  estimate: {
-    tooLarge: (megabytes: number) =>
-      `Estimativa: o EPUB deve ficar com cerca de ${megabytes} MB, e o Send to Kindle aceita até 200 MB. Para copiar por cabo, escolha MOBI.`,
-    close: (megabytes: number) =>
-      `Estimativa: o EPUB deve ficar com cerca de ${megabytes} MB, perto do limite de 200 MB do Send to Kindle. Ele pode ser recusado.`,
-  },
+  estimate: (parts: number, megabytes: number, unsure: boolean) =>
+    `O EPUB ${unsure ? "pode sair" : "vai sair"} em ${parts} Partes: cerca de ${megabytes} MB, e o Send to Kindle aceita até 200 MB por arquivo.`,
+  bookParts: (count: number) => `${count} Partes, uma para cada envio`,
   sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
   emptyQueue: "Fila vazia",

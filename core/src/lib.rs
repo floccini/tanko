@@ -27,6 +27,7 @@ mod reading;
 mod settings;
 mod sevenz;
 mod source;
+mod split;
 mod store;
 
 use std::{
@@ -277,6 +278,10 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Os arquivos do Livro quando ele saiu em Partes, em ordem, e `book` é
+        /// o primeiro; vazio quando é um arquivo só.
+        #[serde(rename = "bookParts")]
+        book_parts: Vec<PathBuf>,
         /// Imagens que ficaram de fora: o Livro tem Páginas faltando.
         missing: Vec<String>,
         /// Preenchido quando o Livro é um EPUB.
@@ -412,32 +417,25 @@ pub enum SendToKindle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Estimate {
     pub bytes: u64,
-    pub verdict: Fit,
+    /// Em quantos arquivos ele deve sair.
+    pub parts: usize,
+    /// Perto o bastante do limite para o erro da estimativa fazer diferença:
+    /// `parts` é o maior número provável.
+    pub unsure: bool,
 }
-
-/// Como o tamanho previsto se compara ao limite do Send to Kindle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Fit {
-    Fits,
-    /// Perto o bastante para o erro da estimativa fazer diferença.
-    Close,
-    TooLarge,
-}
-
-/// A partir de quanto a estimativa já não garante que o EPUB caiba.
-const CLOSE_TO_LIMIT: u64 = SEND_TO_KINDLE_LIMIT / 10 * 9;
 
 impl Estimate {
-    fn new(bytes: u64) -> Self {
-        let verdict = if bytes > SEND_TO_KINDLE_LIMIT {
-            Fit::TooLarge
-        } else if bytes > CLOSE_TO_LIMIT {
-            Fit::Close
-        } else {
-            Fit::Fits
+    fn new(size: &book::Size, limit: u64) -> Self {
+        let parts = |limit| {
+            let cover = size.blocks.first().map_or(0, |block| block.bytes);
+            split::plan(&size.blocks, split::budget(limit, cover)).len()
         };
-        Self { bytes, verdict }
+        let (likely, worst) = (parts(limit), parts(limit / 10 * 9));
+        Self {
+            bytes: size.bytes,
+            parts: worst,
+            unsure: worst > likely,
+        }
     }
 }
 
@@ -459,12 +457,10 @@ const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
 
 /// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
 /// Livro continua pronto e quem decide é a própria página.
-fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+fn send_to_kindle(files: &[PathBuf], format: Format, limit: u64) -> Option<SendToKindle> {
     (format == Format::Epub).then(|| {
-        if book
-            .metadata()
-            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
-        {
+        let too_large = |file: &PathBuf| file.metadata().is_ok_and(|m| m.len() > limit);
+        if files.iter().any(too_large) {
             SendToKindle::TooLarge
         } else {
             SendToKindle::Accepted
@@ -495,7 +491,7 @@ pub struct Core {
     /// Quem está estimando e quem espera a vez.
     estimating: parallel::Turns,
     /// As estimativas já feitas nesta sessão, para o aviso voltar na hora.
-    estimates: Mutex<Vec<(EstimateKey, u64)>>,
+    estimates: Mutex<Vec<(EstimateKey, Estimate)>>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
     /// Sem isto, o núcleo não procura aparelhos.
@@ -504,6 +500,8 @@ pub struct Core {
     searching: Mutex<HashMap<BookId, usize>>,
     /// Quantos Livros são convertidos ao mesmo tempo, no máximo.
     parallel: usize,
+    /// O tamanho que nenhum arquivo EPUB pode passar.
+    limit: u64,
 }
 
 /// Marca os Livros em busca até ela acabar, mesmo por um pânico.
@@ -660,6 +658,7 @@ impl Core {
             usb: None,
             searching: Mutex::default(),
             parallel: parallel::books(),
+            limit: SEND_TO_KINDLE_LIMIT,
         }
     }
 
@@ -667,6 +666,12 @@ impl Core {
     /// depende do processador.
     pub fn with_parallel_books(mut self, books: usize) -> Self {
         self.parallel = books.max(1);
+        self
+    }
+
+    /// Troca o limite do Send to Kindle, em bytes: um EPUB maior sai em Partes.
+    pub fn with_send_to_kindle_limit(mut self, bytes: u64) -> Self {
+        self.limit = bytes;
         self
     }
 
@@ -1123,13 +1128,13 @@ impl Core {
             source: entry.source,
         };
         // Sem esperar a vez: quem já tem resposta não fica atrás das outras.
-        let mut bytes = self.estimated(&key);
-        if bytes.is_none() {
+        let mut estimate = self.estimated(&key);
+        if estimate.is_none() {
             let size = parallel::size(&key.source);
             let _turn = self.estimating.wait(size, self.parallel);
             // O mesmo pedido pode ter sido respondido enquanto este esperava.
-            bytes = self.estimated(&key);
-            if bytes.is_none() {
+            estimate = self.estimated(&key);
+            if estimate.is_none() {
                 let options = book::Options {
                     profile,
                     adjustments: key.adjustments,
@@ -1139,25 +1144,24 @@ impl Core {
                     skip_corrupt: true,
                 };
                 // Uma falha não é guardada: a próxima vez tenta de novo.
-                bytes = preview(|| book::estimate_epub(&key.source, &options)).ok();
-                if let Some(bytes) = bytes {
-                    self.estimates().push((key, bytes));
+                estimate = preview(|| book::estimate_epub(&key.source, &options))
+                    .ok()
+                    .map(|size| Estimate::new(&size, self.limit));
+                if let Some(estimate) = estimate {
+                    self.estimates().push((key, estimate));
                 }
             }
         }
-        on_event(Event::EpubEstimate {
-            id,
-            estimate: bytes.map(Estimate::new),
-        });
+        on_event(Event::EpubEstimate { id, estimate });
     }
 
-    fn estimated(&self, key: &EstimateKey) -> Option<u64> {
+    fn estimated(&self, key: &EstimateKey) -> Option<Estimate> {
         let estimates = self.estimates();
         let found = estimates.iter().find(|(made, _)| made == key);
-        found.map(|&(_, bytes)| bytes)
+        found.map(|&(_, estimate)| estimate)
     }
 
-    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, u64)>> {
+    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, Estimate)>> {
         self.estimates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1196,6 +1200,7 @@ impl Core {
                 on_event(Event::Completed {
                     id,
                     book,
+                    book_parts: entry.book_parts,
                     missing: entry.missing,
                     send_to_kindle: entry.send_to_kindle,
                 });
@@ -1354,9 +1359,10 @@ impl Core {
         let result = self
             .convert(&next, &options, choices, on_event)
             .map(|made| {
-                made.map(|book::Made { path, missing }| queue::Done {
-                    send_to_kindle: send_to_kindle(&path, next.format),
-                    book: path,
+                made.map(|book::Made { files, missing }| queue::Done {
+                    send_to_kindle: send_to_kindle(&files, next.format, self.limit),
+                    book: files[0].clone(),
+                    book_parts: if files.len() > 1 { files } else { Vec::new() },
                     missing,
                 })
             });
@@ -1364,11 +1370,13 @@ impl Core {
         on_event(match result {
             Ok(Some(queue::Done {
                 book,
+                book_parts,
                 missing,
                 send_to_kindle,
             })) => Event::Completed {
                 id,
                 book,
+                book_parts,
                 missing,
                 send_to_kindle,
             },
@@ -1405,6 +1413,7 @@ impl Core {
                     external_cover: external_cover.as_deref(),
                 },
                 options,
+                self.limit,
                 &mut |stage, percent| {
                     (on_event.borrow_mut())(Event::Progress { id, stage, percent })
                 },

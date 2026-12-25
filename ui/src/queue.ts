@@ -38,10 +38,11 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
     }
     case "joined": {
       const { type: _, replaces, ...joined } = event;
-      // A Junção fica no lugar do primeiro Livro reunido.
+      // A Junção fica no lugar do primeiro Livro reunido; se nenhum estava na
+      // tela (a pasta já entrou junta), no fim.
       const at = books.findIndex((book) => replaces.includes(book.id));
       const rest = books.filter((book) => !replaces.includes(book.id));
-      return rest.toSpliced(at, 0, { ...joined, state: { step: "waiting" } });
+      return rest.toSpliced(at < 0 ? rest.length : at, 0, { ...joined, state: { step: "waiting" } });
     }
     case "unjoined": {
       const back: QueuedBook[] = event.books.map((book) => ({

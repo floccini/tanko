@@ -89,8 +89,9 @@ pub enum Command {
     /// arquivo, cada subpasta só de imagens e, juntas, as imagens soltas ao lado
     /// dos arquivos, menos a arte chamada `cover`, `folder` ou `poster`.
     ///
-    /// Com `join`, o que entrou já entra como uma Junção: responde também com
-    /// [`Event::Joined`].
+    /// Com `join`, o que entrou já entra como uma Junção: responde só com
+    /// [`Event::Joined`], sem um [`Event::Added`] para cada Fonte. O `replaces`
+    /// pode trazer ids que nunca foram anunciados.
     Add {
         sources: Vec<PathBuf>,
         #[serde(default)]
@@ -910,26 +911,23 @@ impl Core {
         match command {
             Command::Restore => self.restore(&mut on_event),
             Command::Add { sources, join } => {
-                let mut added = Vec::new();
-                for source in Source::group(sorted(sources))
+                let sources = Source::group(sorted(sources))
                     .into_iter()
-                    .flat_map(Source::unpack)
-                {
-                    // Fora da trava: ler a Fonte pode demorar.
-                    let details = Details::read(&source);
-                    let (entry, saved) = self.change(|queue| queue.add(&source, details));
-                    added.push(entry.id);
-                    on_event(Event::Added {
-                        id: entry.id,
-                        source: entry.source.path().to_path_buf(),
-                        info: entry.info(),
-                    });
-                    report(saved, &mut on_event);
-                }
-                // Com um Livro só não há o que juntar.
-                if join && let Some(id) = self.join(&added, &mut on_event) {
-                    added = vec![id];
-                }
+                    .flat_map(Source::unpack);
+                let added = if join {
+                    self.add_joined(sources.collect(), &mut on_event)
+                } else {
+                    let mut added = Vec::new();
+                    for source in sources {
+                        // Fora da trava: ler a Fonte pode demorar.
+                        let details = Details::read(&source);
+                        let (entry, saved) = self.change(|queue| queue.add(&source, details));
+                        added.push(entry.id);
+                        on_event(added_event(&entry));
+                        report(saved, &mut on_event);
+                    }
+                    added
+                };
                 // Depois de todos aparecerem: a internet pode demorar.
                 self.search_online(&added, &mut on_event);
             }
@@ -1136,16 +1134,51 @@ impl Core {
     fn join(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) -> Option<BookId> {
         let (joined, saved) = self.change(|queue| queue.join(ids));
         let id = joined.map(|(entry, replaces)| {
-            on_event(Event::Joined {
-                id: entry.id,
-                replaces,
-                source: entry.source.path().to_path_buf(),
-                info: entry.info(),
-            });
-            entry.id
+            let id = entry.id;
+            on_event(joined_event(entry, replaces));
+            id
         });
         report(saved, on_event);
         id
+    }
+
+    /// Põe as Fontes na Fila já como um Livro só: quem ouve não vê os Livros
+    /// separados antes da Junção, e uma conversão não os pega no meio. Devolve
+    /// o que entrou.
+    fn add_joined(&self, sources: Vec<Source>, on_event: &mut dyn FnMut(Event)) -> Vec<BookId> {
+        // Fora da trava: ler as Fontes pode demorar.
+        let read: Vec<_> = sources
+            .into_iter()
+            .map(|source| {
+                let details = Details::read(&source);
+                (source, details)
+            })
+            .collect();
+        let ((entries, joined), saved) = self.change(|queue| {
+            let entries: Vec<_> = read
+                .into_iter()
+                .map(|(source, details)| queue.add(&source, details))
+                .collect();
+            let ids: Vec<BookId> = entries.iter().map(|entry| entry.id).collect();
+            (entries, queue.join(&ids))
+        });
+        let added = match joined {
+            Some((entry, replaces)) => {
+                let id = entry.id;
+                on_event(joined_event(entry, replaces));
+                vec![id]
+            }
+            // Com um Livro só não há o que juntar.
+            None => entries
+                .iter()
+                .map(|entry| {
+                    on_event(added_event(entry));
+                    entry.id
+                })
+                .collect(),
+        };
+        report(saved, on_event);
+        added
     }
 
     fn inspect(&self, sources: Vec<PathBuf>, on_event: &mut dyn FnMut(Event)) {
@@ -1817,6 +1850,23 @@ fn page_thumbnail(
     // Só a imagem em paisagem pede saber como é o resto do livro.
     let whole = page::is_landscape(&data) && book::is_landscape_book(pages);
     page::thumbnail(&name, &data, (!whole).then_some(direction))
+}
+
+fn added_event(entry: &queue::Entry) -> Event {
+    Event::Added {
+        id: entry.id,
+        source: entry.source.path().to_path_buf(),
+        info: entry.info(),
+    }
+}
+
+fn joined_event(entry: queue::Entry, replaces: Vec<BookId>) -> Event {
+    Event::Joined {
+        id: entry.id,
+        replaces,
+        source: entry.source.path().to_path_buf(),
+        info: entry.info(),
+    }
 }
 
 /// Os caminhos de um gesto em ordem natural.

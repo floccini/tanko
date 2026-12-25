@@ -80,6 +80,11 @@ fn the_preview_announces_what_adding_joined_produces() {
         },
     );
 
+    // Os Livros separados nunca aparecem, nem por um instante.
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Added { .. })),
+        "{events:?}"
+    );
     let joined: Vec<_> = events
         .iter()
         .filter_map(|event| match event {

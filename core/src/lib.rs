@@ -13,7 +13,7 @@ mod source;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
@@ -44,6 +44,9 @@ pub enum Command {
     /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
     /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
     ConvertQueue,
+    /// Converte um Livro da Fila sem as imagens corrompidas. Havendo uma
+    /// conversão em andamento, ele entra no fim dela.
+    ConvertAnyway { id: BookId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,6 +61,10 @@ pub enum Event {
     Removed {
         id: BookId,
     },
+    /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
+    Waiting {
+        id: BookId,
+    },
     Started {
         id: BookId,
     },
@@ -69,6 +76,8 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Imagens que ficaram de fora: o Livro tem Páginas faltando.
+        missing: Vec<String>,
     },
     Failed {
         id: BookId,
@@ -83,12 +92,16 @@ pub struct Core {
     queue: Mutex<queue::Queue>,
 }
 
-/// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
+/// Libera a Fila se a conversão for interrompida por um pânico.
 struct Run<'a>(&'a Core);
 
 impl Drop for Run<'_> {
     fn drop(&mut self) {
-        self.0.queue().running = false;
+        // No fim normal, `Queue::next` já a liberou, e outra conversão pode
+        // ter começado desde então.
+        if std::thread::panicking() {
+            self.0.queue().abort();
+        }
     }
 }
 
@@ -119,29 +132,43 @@ impl Core {
                     on_event(Event::Removed { id });
                 }
             }
-            Command::ConvertQueue => self.convert_queue(&mut on_event),
+            Command::ConvertQueue => {
+                let ours = self.queue().run_pending();
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::ConvertAnyway { id } => {
+                if !self.queue().is_pending(id) {
+                    return;
+                }
+                // Antes de entrar na conversão, para não chegar depois do início.
+                on_event(Event::Waiting { id });
+                let ours = self.queue().run_anyway(id);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
         }
     }
 
-    fn convert_queue(&self, on_event: &mut dyn FnMut(Event)) {
-        let pending = {
-            let mut queue = self.queue();
-            if queue.running {
-                return;
-            }
-            queue.running = true;
-            queue.pending()
-        };
+    /// Converte os Livros da conversão aberta na Fila, até acabarem.
+    fn run(&self, on_event: &mut dyn FnMut(Event)) {
         let _run = Run(self);
-        for id in pending {
-            let Some(source) = self.queue().start(id) else {
-                continue;
+        loop {
+            let Some(next) = self.queue().next() else {
+                break;
             };
+            let id = next.id;
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, on_event);
+            let result = self.convert(&next, on_event);
             self.queue().finish(id, result.is_ok());
             on_event(match result {
-                Ok(book) => Event::Completed { id, book },
+                Ok(book::Made { path, missing }) => Event::Completed {
+                    id,
+                    book: path,
+                    missing,
+                },
                 Err(error) => Event::Failed { id, error },
             });
         }
@@ -149,16 +176,17 @@ impl Core {
 
     fn convert(
         &self,
-        id: BookId,
-        source: &Path,
+        next: &queue::Next,
         on_event: &mut dyn FnMut(Event),
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<book::Made, Error> {
+        let id = next.id;
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
         catch_unwind(AssertUnwindSafe(|| {
             book::make(
                 &self.folders,
                 &converter::KindlingMobi,
-                source,
+                &next.source,
+                next.skip_corrupt,
                 &mut |done, total| on_event(Event::Progress { id, done, total }),
             )
         }))

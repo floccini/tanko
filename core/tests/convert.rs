@@ -134,7 +134,11 @@ fn progress_is_reported_until_completion() {
                 done: 3,
                 total: 3
             },
-            Event::Completed { id: 1, book: path },
+            Event::Completed {
+                id: 1,
+                book: path,
+                missing: vec![]
+            },
         ]
     );
 }
@@ -224,8 +228,8 @@ fn a_source_that_cannot_become_a_book_says_why_and_leaves_nothing() {
     );
     assert_eq!(
         why(&corrupt),
-        Error::CorruptImage {
-            name: "2.jpg".into()
+        Error::CorruptImages {
+            names: vec!["2.jpg".into()]
         }
     );
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());

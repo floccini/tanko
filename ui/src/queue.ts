@@ -4,7 +4,7 @@ import type { CoreError, CoreEvent } from "./core";
 export type BookState =
   | { step: "waiting" }
   | { step: "converting"; done: number; total: number | null }
-  | { step: "done"; book: string }
+  | { step: "done"; book: string; missing: string[] }
   | { step: "failed"; error: CoreError };
 
 export type QueuedBook = { id: number; source: string; title: string; state: BookState };
@@ -21,12 +21,14 @@ export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[
     }
     case "removed":
       return books.filter((book) => book.id !== event.id);
+    case "waiting":
+      return update({ step: "waiting" });
     case "started":
       return update({ step: "converting", done: 0, total: null });
     case "progress":
       return update({ step: "converting", done: event.done, total: event.total });
     case "completed":
-      return update({ step: "done", book: event.book });
+      return update({ step: "done", book: event.book, missing: event.missing });
     case "failed":
       return update({ step: "failed", error: event.error });
   }

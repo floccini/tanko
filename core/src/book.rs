@@ -37,17 +37,39 @@ impl Drop for WorkDir {
     }
 }
 
+/// Se o JPEG chega até o marcador de fim. Percorre os segmentos, porque uma
+/// miniatura embutida tem o seu próprio marcador de fim.
+fn jpeg_is_complete(data: &[u8]) -> bool {
+    let mut at = 2; // depois do marcador de início
+    while let Some(&[first, marker]) = data.get(at..at + 2) {
+        match (first, marker) {
+            (0xff, 0xd9) => return true,
+            // Dado comprimido, preenchimento e marcadores sem tamanho.
+            (0xff, 0x00 | 0x01 | 0xd0..=0xd8) => at += 2,
+            (0xff, 0xff) => at += 1,
+            (0xff, _) => match data.get(at + 2..at + 4) {
+                Some(&[high, low]) => at += 2 + usize::from(u16::from_be_bytes([high, low])),
+                _ => return false,
+            },
+            _ => at += 1,
+        }
+    }
+    false
+}
+
 /// Devolve o JPEG da Página e o seu tamanho. JPEG entra intacto; os outros
 /// tipos são convertidos. A imagem é decodificada inteira para que um arquivo
 /// corrompido não vire um Livro quebrado.
 fn to_jpeg(name: &str, data: Vec<u8>) -> Result<(Vec<u8>, u32, u32), Error> {
-    let corrupt = || Error::CorruptImage {
-        name: name.to_string(),
-    };
+    let corrupt = || Error::corrupt(name);
     let reader = ImageReader::new(Cursor::new(&data))
         .with_guessed_format()
         .map_err(|_| corrupt())?;
     let format = reader.format();
+    // O decodificador completa em silêncio um JPEG cortado no meio.
+    if format == Some(ImageFormat::Jpeg) && !jpeg_is_complete(&data) {
+        return Err(corrupt());
+    }
     let image = reader.decode().map_err(|_| corrupt())?;
     let (width, height) = (image.width(), image.height());
     if format == Some(ImageFormat::Jpeg) {
@@ -107,12 +129,22 @@ pub fn title(source: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
+/// Um Livro gravado.
+pub struct Made {
+    pub path: PathBuf,
+    /// Imagens que ficaram de fora, em ordem de leitura.
+    pub missing: Vec<String>,
+}
+
+/// Com `skip_corrupt`, o Livro sai sem as imagens que não puderam ser lidas;
+/// sem ele, qualquer uma delas impede o Livro.
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Path,
+    skip_corrupt: bool,
     on_progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, Error> {
+) -> Result<Made, Error> {
     let mut cbz = Cbz::open(source)?;
     let title = title(source);
 
@@ -125,12 +157,24 @@ pub fn make(
     let total = cbz.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    // Segue até o fim para o usuário saber de todas as imagens de uma vez.
+    let mut missing = Vec::new();
     for page in 0..cbz.len() {
-        let (name, data) = cbz.read(page)?;
-        let (jpeg, width, height) = to_jpeg(&name, data)?;
-        jpeg.hash(&mut hash);
-        epub.page(&jpeg, width, height)?;
+        match cbz.read(page).and_then(|(name, data)| to_jpeg(&name, data)) {
+            Ok((jpeg, width, height)) => {
+                jpeg.hash(&mut hash);
+                epub.page(&jpeg, width, height)?;
+            }
+            Err(Error::CorruptImages { names }) => missing.extend(names),
+            Err(error) => return Err(error),
+        }
         on_progress(page + 1, total);
+    }
+    if missing.len() == cbz.len() {
+        return Err(Error::NoReadableImages { names: missing });
+    }
+    if !skip_corrupt && !missing.is_empty() {
+        return Err(Error::CorruptImages { names: missing });
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
@@ -138,5 +182,5 @@ pub fn make(
     converter.convert(&epub_path, &built)?;
     let path = publish(&built, &folders.books, &title, converter.extension())?;
     on_progress(total, total);
-    Ok(path)
+    Ok(Made { path, missing })
 }

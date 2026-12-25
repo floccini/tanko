@@ -89,7 +89,7 @@ impl Cbz {
     /// Nome e bytes da imagem na posição `page` da ordem de leitura.
     pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
         let (index, name) = self.images[page].clone();
-        let corrupt = || Error::CorruptImage { name: name.clone() };
+        let corrupt = || Error::corrupt(&name);
         let entry = self.zip.by_index(index).map_err(|error| match error {
             ZipError::Io(error) => Error::unreadable(error),
             _ => corrupt(),

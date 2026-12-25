@@ -1,6 +1,6 @@
 import { Button } from "@base-ui/react/button";
 import { Progress } from "@base-ui/react/progress";
-import { CircleAlert, CircleCheck, Clock, LoaderCircle, X } from "lucide-react";
+import { CircleAlert, CircleCheck, Clock, LoaderCircle, TriangleAlert, X } from "lucide-react";
 
 import type { CoreError } from "./core";
 import { texts } from "./i18n/pt-BR";
@@ -16,20 +16,45 @@ const icons = {
 };
 
 function errorText(error: CoreError) {
+  if ("names" in error) return texts.errors[error.kind](error.names.length);
   return "name" in error ? texts.errors[error.kind](error.name) : texts.errors[error.kind]();
 }
 
-export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => void }) {
+/** Todas as imagens, roláveis quando são muitas. */
+function ImageList({ names }: { names: string[] }) {
+  return (
+    <ul
+      aria-label={texts.images}
+      tabIndex={0}
+      className="mt-1 max-h-24 overflow-auto text-sm break-all text-muted select-text"
+    >
+      {names.map((name, index) => (
+        <li key={index}>{name}</li>
+      ))}
+    </ul>
+  );
+}
+
+type Props = { book: QueuedBook; onRemove: () => void; onConvertAnyway: () => void };
+
+export function BookRow({ book, onRemove, onConvertAnyway }: Props) {
   const { state } = book;
+  const incomplete = state.step === "done" && state.missing.length > 0;
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
-      {icons[state.step]}
+      {incomplete ? (
+        <TriangleAlert aria-hidden className="size-5 shrink-0 text-danger" />
+      ) : (
+        icons[state.step]
+      )}
       <div className="min-w-0 flex-1">
         <p className="font-semibold break-all select-text" title={book.source}>
           {book.title}
         </p>
-        <p className="text-sm text-muted">{texts.states[state.step]}</p>
+        <p className="text-sm text-muted">
+          {incomplete ? texts.incomplete(state.missing.length) : texts.states[state.step]}
+        </p>
         {state.step === "converting" && (
           <Progress.Root
             aria-label={texts.progressLabel(book.title)}
@@ -44,9 +69,19 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
         {state.step === "done" && (
           <p className="text-sm break-all text-muted select-text">{state.book}</p>
         )}
+        {incomplete && <ImageList names={state.missing} />}
         {state.step === "failed" && (
           <div className="mt-1 text-sm text-danger">
             <p className="font-medium break-words">{errorText(state.error)}</p>
+            {"names" in state.error && <ImageList names={state.error.names} />}
+            {state.error.kind === "corruptImages" && (
+              <Button
+                className="mt-2 cursor-pointer rounded-md border border-line bg-raised px-3 py-1.5 font-medium text-ink hover:border-muted"
+                onClick={onConvertAnyway}
+              >
+                {texts.convertAnyway}
+              </Button>
+            )}
             {"detail" in state.error && (
               <details className="mt-1 text-muted">
                 <summary className="cursor-pointer">{texts.detail}</summary>

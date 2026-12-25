@@ -16,7 +16,10 @@ const quiet = `${button} border border-line bg-raised hover:border-muted`;
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
-  const [converting, setConverting] = useState(false);
+  // Pedidos de conversão sem resposta: "Converter mesmo assim" pode entrar no
+  // meio de outra.
+  const [runs, setRuns] = useState(0);
+  const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -53,10 +56,10 @@ export function App() {
     if (paths) add(paths);
   }
 
-  async function start() {
-    setConverting(true);
-    await send({ type: "convertQueue" });
-    setConverting(false);
+  async function convert(command: CoreCommand) {
+    setRuns((n) => n + 1);
+    await send(command);
+    setRuns((n) => n - 1);
   }
 
   const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
@@ -95,6 +98,7 @@ export function App() {
                   key={book.id}
                   book={book}
                   onRemove={() => void send({ type: "remove", id: book.id })}
+                  onConvertAnyway={() => void convert({ type: "convertAnyway", id: book.id })}
                 />
               ))}
             </ul>
@@ -113,7 +117,7 @@ export function App() {
 
       <footer className="flex items-center justify-between gap-4">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={pending === 0 || converting} onClick={start}>
+        <Button className={primary} disabled={pending === 0 || converting} onClick={() => void convert({ type: "convertQueue" })}>
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>

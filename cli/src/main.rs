@@ -24,12 +24,17 @@ fn main() -> ExitCode {
     let mut report = |event| match event {
         Event::Added { title, .. } => eprintln!("Convertendo {title}"),
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
-        Event::Completed { book, .. } => eprintln!("Pronto: {}", book.display()),
+        Event::Completed { book, missing, .. } => {
+            eprintln!("Pronto: {}", book.display());
+            if !missing.is_empty() {
+                eprintln!("Páginas faltando: {}", missing.join(", "));
+            }
+        }
         Event::Failed { error, .. } => {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-        Event::Started { .. } | Event::Removed { .. } => {}
+        Event::Waiting { .. } | Event::Started { .. } | Event::Removed { .. } => {}
     };
     core.execute(
         Command::Add {

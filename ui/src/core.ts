@@ -4,18 +4,19 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type CoreError =
   | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage"; name: string };
+  | { kind: "unsupportedImage"; name: string }
+  | { kind: "corruptImages" | "noReadableImages"; names: string[] };
 
 export type CoreCommand =
   | { type: "add"; sources: string[] }
-  | { type: "remove"; id: number }
+  | { type: "remove" | "convertAnyway"; id: number }
   | { type: "convertQueue" };
 
 export type CoreEvent =
   | { type: "added"; id: number; source: string; title: string }
-  | { type: "removed" | "started"; id: number }
+  | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
-  | { type: "completed"; id: number; book: string }
+  | { type: "completed"; id: number; book: string; missing: string[] }
   | { type: "failed"; id: number; error: CoreError };
 
 /** Rejeita só quando o próprio comando não roda; a falha de um Livro é um evento. */

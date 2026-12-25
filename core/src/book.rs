@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Error, Folders, Format,
+    DoublePages, Error, Folders, Format, ReadingDirection,
     converter::Converter,
     epub::EpubWriter,
     page,
@@ -66,14 +66,27 @@ fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<Pat
     Ok(path)
 }
 
+/// As escolhas que valem para o Livro inteiro.
+pub struct Options {
+    pub profile: &'static Profile,
+    pub format: Format,
+    pub direction: ReadingDirection,
+    pub double_pages: DoublePages,
+}
+
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Source,
-    profile: &Profile,
-    format: Format,
+    options: &Options,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
+    let &Options {
+        profile,
+        format,
+        direction,
+        double_pages,
+    } = options;
     let mut pages = Pages::open(source)?;
     let title = source.title();
 
@@ -85,11 +98,12 @@ pub fn make(
         .or(profile::default().screen)
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
-    let mut epub = EpubWriter::new(out, screen)?;
-    // Um passo por Página e um para gravar o Livro.
+    let mut epub = EpubWriter::new(out, screen, direction)?;
+    // Um passo por imagem da Fonte e um para gravar o Livro.
     let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    direction.code().hash(&mut hash);
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
         if let Some(chapter) = pages.chapter(page)
@@ -99,13 +113,15 @@ pub fn make(
             epub.chapter(&chapter);
         }
         let (name, data) = pages.read(page)?;
-        let page::Page {
+        for page::Page {
             jpeg,
             width,
             height,
-        } = page::render(&name, data, profile)?;
-        jpeg.hash(&mut hash);
-        epub.page(&jpeg, width, height)?;
+        } in page::render(&name, data, profile, direction, double_pages)?
+        {
+            jpeg.hash(&mut hash);
+            epub.page(&jpeg, width, height)?;
+        }
         on_progress(page + 1, total);
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;

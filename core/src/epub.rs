@@ -5,13 +5,14 @@ use std::io::{Seek, Write};
 
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use crate::{Error, page::fit};
+use crate::{Error, ReadingDirection, page::fit};
 
 pub struct EpubWriter<W: Write + Seek> {
     zip: ZipWriter<W>,
     pages: usize,
     /// Tela declarada no Livro. Cada imagem é encaixada nela, sem distorção.
     screen: (u32, u32),
+    direction: ReadingDirection,
     /// Onde cada Capítulo começa.
     chapters: Vec<(usize, String)>,
 }
@@ -35,11 +36,12 @@ fn escape(text: &str) -> String {
 }
 
 impl<W: Write + Seek> EpubWriter<W> {
-    pub fn new(out: W, screen: (u32, u32)) -> Result<Self, Error> {
+    pub fn new(out: W, screen: (u32, u32), direction: ReadingDirection) -> Result<Self, Error> {
         let mut epub = Self {
             zip: ZipWriter::new(out),
             pages: 0,
             screen,
+            direction,
             chapters: Vec::new(),
         };
         // O mimetype precisa ser a primeira entrada, sem compressão.
@@ -98,6 +100,11 @@ impl<W: Write + Seek> EpubWriter<W> {
     pub fn finish(mut self, title: &str, id: &str) -> Result<(), Error> {
         let title = escape(title);
         let (screen_w, screen_h) = self.screen;
+        let direction = self.direction.code();
+        let writing = match self.direction {
+            ReadingDirection::RightToLeft => "rl",
+            ReadingDirection::LeftToRight => "lr",
+        };
         let (mut manifest, mut spine) = (String::new(), String::new());
         for i in 0..self.pages {
             let cover = if i == 0 {
@@ -127,7 +134,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 <meta name="fixed-layout" content="true"/>
 <meta name="original-resolution" content="{screen_w}x{screen_h}"/>
 <meta name="book-type" content="comic"/>
-<meta name="primary-writing-mode" content="horizontal-rl"/>
+<meta name="primary-writing-mode" content="horizontal-{writing}"/>
 <meta name="zero-gutter" content="true"/>
 <meta name="zero-margin" content="true"/>
 <meta name="orientation-lock" content="portrait"/>
@@ -137,7 +144,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
 <item id="css" href="style.css" media-type="text/css"/>
 {manifest}</manifest>
-<spine toc="ncx" page-progression-direction="rtl">
+<spine toc="ncx" page-progression-direction="{direction}">
 {spine}</spine>
 </package>"#
         );

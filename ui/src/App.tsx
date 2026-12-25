@@ -6,6 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
+import { AdvancedOptions, type Reading } from "./AdvancedOptions";
 import { BookRow, errorText } from "./BookRow";
 import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
@@ -31,9 +32,12 @@ export function App() {
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
+  const [reading, setReading] = useState<Reading | null>(null);
+
   const receive = useCallback((event: CoreEvent) => {
     if (event.type === "settings") {
       setChosenFormat(event.settings.format);
+      setReading(event.settings);
       setFormatNotSaved(false);
     } else if (event.type === "settingsNotSaved") {
       setFormatNotSaved(true);
@@ -88,6 +92,20 @@ export function App() {
     setProfiles((current) => current && { ...current, selected: id });
     setSaving(true);
     await send({ type: "selectProfile", id });
+    setSaving(false);
+  }
+
+  // A conversão lê estas escolhas do disco: se não gravar, a tela volta à anterior.
+  async function changeReading(command: CoreCommand, change: Partial<Reading>) {
+    setReading((current) => current && { ...current, ...change });
+    setSaving(true);
+    let refused = false;
+    await execute(command, (event) => {
+      if (event.type === "rejected") refused = true;
+      else receive(event);
+    }).catch(() => (refused = true));
+    if (refused) await send({ type: "loadSettings" });
+    setBroken(refused ? texts.choiceNotSaved : null);
     setSaving(false);
   }
 
@@ -212,6 +230,22 @@ export function App() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           {profiles && (
             <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          {reading && (
+            <AdvancedOptions
+              reading={reading}
+              keepsImages={profiles?.selected === "original"}
+              disabled={converting}
+              onDirection={(direction) =>
+                void changeReading(
+                  { type: "setReadingDirection", direction },
+                  { readingDirection: direction },
+                )
+              }
+              onDoublePages={(doublePages) =>
+                void changeReading({ type: "setDoublePages", doublePages }, { doublePages })
+              }
+            />
           )}
           <Button
             className={`${primary} ml-auto`}

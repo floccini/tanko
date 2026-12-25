@@ -8,7 +8,7 @@ use image::{
     imageops::{self, FilterType},
 };
 
-use crate::{Error, profile::Profile};
+use crate::{DoublePages, Error, ReadingDirection, profile::Profile};
 
 const JPEG_QUALITY: u8 = 92;
 /// Tom abaixo do qual um pixel da borda conta como preto.
@@ -32,9 +32,15 @@ pub fn fit((width, height): (u32, u32), (screen_w, screen_h): (u32, u32)) -> (u3
     )
 }
 
-/// A imagem é sempre decodificada inteira, para que um arquivo corrompido não
+/// As Páginas de uma imagem da Fonte, na ordem de leitura. A imagem é sempre decodificada inteira, para que um arquivo corrompido não
 /// vire um Livro quebrado.
-pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Error> {
+pub fn render(
+    name: &str,
+    data: Vec<u8>,
+    profile: &Profile,
+    direction: ReadingDirection,
+    double_pages: DoublePages,
+) -> Result<Vec<Page>, Error> {
     let corrupt = || Error::CorruptImage {
         name: name.to_string(),
     };
@@ -54,11 +60,11 @@ pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Erro
         } else {
             encode(&flatten(image)).ok_or_else(corrupt)?
         };
-        return Ok(Page {
+        return Ok(vec![Page {
             jpeg,
             width,
             height,
-        });
+        }]);
     };
 
     // O JPEG novo não leva o EXIF, então a rotação é aplicada aqui.
@@ -67,12 +73,44 @@ pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Erro
     if !profile.color {
         image = DynamicImage::from(image.into_luma8());
     }
-    let jpeg = encode(&on_screen(&image, screen)).ok_or_else(corrupt)?;
-    Ok(Page {
-        jpeg,
-        width: screen.0,
-        height: screen.1,
-    })
+    views(image, direction, double_pages)
+        .iter()
+        .map(|view| {
+            Ok(Page {
+                jpeg: encode(&on_screen(view, screen)).ok_or_else(corrupt)?,
+                width: screen.0,
+                height: screen.1,
+            })
+        })
+        .collect()
+}
+
+/// O que cada Página mostra da imagem. Só a Página dupla, mais larga que alta,
+/// rende mais de uma ou é girada.
+fn views(
+    image: DynamicImage,
+    direction: ReadingDirection,
+    double_pages: DoublePages,
+) -> Vec<DynamicImage> {
+    let (width, height) = (image.width(), image.height());
+    if width <= height {
+        return vec![image];
+    }
+    // No sentido anti-horário: vira-se o aparelho para a direita para ler.
+    if double_pages == DoublePages::Rotate {
+        return vec![image.rotate270()];
+    }
+    let middle = width / 2;
+    let left = image.crop_imm(0, 0, middle, height);
+    let right = image.crop_imm(middle, 0, width - middle, height);
+    let mut views = match direction {
+        ReadingDirection::RightToLeft => vec![right, left],
+        ReadingDirection::LeftToRight => vec![left, right],
+    };
+    if double_pages == DoublePages::SplitAndRotate {
+        views.push(image.rotate270());
+    }
+    views
 }
 
 /// Reduz a cinza ou RGB de 8 bits. JPEG não tem transparência: o que era

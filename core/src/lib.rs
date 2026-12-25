@@ -12,6 +12,7 @@ mod natural;
 mod page;
 mod profile;
 mod queue;
+mod reading;
 mod settings;
 mod source;
 
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 pub use error::Error;
 pub use format::Format;
 pub use profile::Profile;
+pub use reading::{DoublePages, ReadingDirection};
 pub use settings::Settings;
 use source::Source;
 
@@ -60,6 +62,11 @@ pub enum Command {
     LoadSettings,
     /// Lembra o Formato escolhido.
     SetFormat { format: Format },
+    /// Lembra o Sentido de leitura, que vale para o Livro inteiro.
+    SetReadingDirection { direction: ReadingDirection },
+    /// Lembra o tratamento das Páginas duplas.
+    #[serde(rename_all = "camelCase")]
+    SetDoublePages { double_pages: DoublePages },
     /// Pede os Perfis; a resposta é [`Event::Profiles`].
     ListProfiles,
     /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
@@ -195,6 +202,12 @@ impl Core {
                 settings: settings::load(&self.folders.data),
             }),
             Command::SetFormat { format } => on_event(self.set_format(format)),
+            Command::SetReadingDirection { direction } => {
+                on_event(self.choose(|settings| settings.reading_direction = direction));
+            }
+            Command::SetDoublePages { double_pages } => {
+                on_event(self.choose(|settings| settings.double_pages = double_pages));
+            }
             Command::ListProfiles => on_event(self.profiles()),
             Command::SelectProfile { id } => on_event(match self.select_profile(id) {
                 Ok(()) => self.profiles(),
@@ -203,14 +216,28 @@ impl Core {
         }
     }
 
-    fn set_format(&self, format: Format) -> Event {
+    /// Grava uma mudança nas configurações e devolve como ficaram.
+    fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Result<(), Error>) {
         // Uma gravação de cada vez, para uma não desfazer a outra.
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
-        settings.format = format;
-        match settings::save(&self.folders.data, &settings) {
-            Ok(()) => Event::Settings { settings },
-            Err(error) => Event::SettingsNotSaved { error },
+        change(&mut settings);
+        let saved = settings::save(&self.folders.data, &settings);
+        (settings, saved)
+    }
+
+    fn set_format(&self, format: Format) -> Event {
+        match self.update_settings(|settings| settings.format = format) {
+            (settings, Ok(())) => Event::Settings { settings },
+            (_, Err(error)) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    /// Para as escolhas que a conversão lê do disco: sem gravar, não valem.
+    fn choose(&self, change: impl FnOnce(&mut Settings)) -> Event {
+        match self.update_settings(change) {
+            (settings, Ok(())) => Event::Settings { settings },
+            (_, Err(error)) => Event::Rejected { error },
         }
     }
 
@@ -224,14 +251,20 @@ impl Core {
             queue.pending()
         };
         let _run = Run(self);
-        // Um só Perfil para a Fila inteira.
-        let profile = self.selected_profile();
+        // As mesmas escolhas para a Fila inteira.
+        let settings = settings::load(&self.folders.data);
+        let options = book::Options {
+            profile: self.selected_profile(),
+            format,
+            direction: settings.reading_direction,
+            double_pages: settings.double_pages,
+        };
         for id in pending {
             let Some(source) = self.queue().start(id) else {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, profile, format, on_event);
+            let result = self.convert(id, &source, &options, on_event);
             self.queue().finish(id, result.is_ok());
             on_event(match result {
                 Ok(book) => Event::Completed {
@@ -248,8 +281,7 @@ impl Core {
         &self,
         id: BookId,
         source: &Source,
-        profile: &Profile,
-        format: Format,
+        options: &book::Options,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
@@ -258,8 +290,7 @@ impl Core {
                 &self.folders,
                 &converter::KindlingMobi,
                 source,
-                profile,
-                format,
+                options,
                 &mut |done, total| on_event(Event::Progress { id, done, total }),
             )
         }))
@@ -291,9 +322,6 @@ impl Core {
         if profile::find(&id).is_none() {
             return Err(Error::UnknownProfile { name: id });
         }
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut settings = settings::load(&self.folders.data);
-        settings.profile = id;
-        settings::save(&self.folders.data, &settings)
+        self.update_settings(|settings| settings.profile = id).1
     }
 }

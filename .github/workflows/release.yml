@@ -24,10 +24,15 @@ jobs:
           fi
           echo "versao=$versao" >> "$GITHUB_OUTPUT"
 
-  # Os mesmos testes e instaladores do CI.
-  ci:
+  # As mesmas checagens do CI.
+  checagem:
     needs: versao
     uses: ./.github/workflows/ci.yml
+
+  # Os instaladores dos três sistemas, assinados.
+  app:
+    needs: versao
+    uses: ./.github/workflows/build.yml
     with:
       versao: ${{ needs.versao.outputs.versao }}
       assinar: true
@@ -36,7 +41,7 @@ jobs:
 
   publicar:
     name: Publicar a release
-    needs: [versao, ci]
+    needs: [versao, checagem, app]
     runs-on: ubuntu-latest
     permissions:
       contents: write

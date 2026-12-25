@@ -1,6 +1,6 @@
 # Linux e macOS junto do Windows
 
-A spec (#1) previa só Windows. Em 2026-12-24 passamos a publicar também Linux, que é a prioridade entre os dois novos, e macOS. O Windows continua sendo o sistema onde o app é usado e conferido à mão; nos outros dois a garantia é a do CI.
+A spec (#1) previa só Windows. Em 2026-12-24 passamos a publicar também Linux, que é a prioridade entre os dois novos, e macOS. O Windows continua sendo o sistema onde o app é usado e conferido à mão; nos outros dois a garantia é a do CI, que roda para eles na release e quando pedido (`build.yml`), não em cada PR.
 
 | Sistema | Pacotes | Arquitetura |
 |---|---|---|

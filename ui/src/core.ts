@@ -89,6 +89,8 @@ export type CoreCommand =
   | { type: "reorder"; id: number; parts: number[] }
   | { type: "unjoin"; id: number }
   | { type: "listImages"; id: number }
+  | { type: "previewImage"; id: number; image: string; session: number }
+  | { type: "closePreview"; session: number }
   | { type: "thumbnail"; id: number; cover: CoverChoice | null }
   | { type: "remove"; id: number }
   | { type: "locate"; id: number; sources: string[] }
@@ -143,7 +145,17 @@ type PreviewEvent =
   | { type: "images"; id: number; images: ImageRef[] }
   | { type: "thumbnail"; id: number; cover: CoverChoice | null; jpeg: string }
   | { type: "previewFailed"; id: number; cover: CoverChoice | null; error: CoreError }
-  | { type: "epubEstimate"; id: number; estimate: Estimate | null };
+  | { type: "epubEstimate"; id: number; estimate: Estimate | null }
+  | {
+      type: "preview";
+      id: number;
+      image: string;
+      original: string;
+      mime: string;
+      pages: string[];
+    }
+  | { type: "imagePreviewFailed"; id: number; image: string; error: CoreError }
+  | { type: "measuring"; id: number; done: number; total: number };
 
 /** Os eventos do envio por cabo, que não mudam a Fila. */
 export type CableEvent =

@@ -20,6 +20,7 @@ import { Cover } from "./Cover";
 import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
+import { checkbox } from "./styles";
 
 const icons = {
   waiting: <Clock aria-hidden className="size-4 shrink-0 text-muted" />,
@@ -118,7 +119,7 @@ export function BookRow({
           aria-label={texts.join.select(book.name)}
           checked={selected}
           onCheckedChange={onSelect}
-          className="mt-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded border border-muted data-[checked]:border-accent data-[checked]:bg-accent data-[checked]:text-on-accent"
+          className={`${checkbox} mt-1`}
         >
           <Checkbox.Indicator>
             <Check aria-hidden className="size-4" />

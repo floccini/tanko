@@ -103,6 +103,7 @@ export const texts = {
   join: {
     select: (name: string) => `Selecionar “${name}” para juntar`,
     button: (count: number) => `Juntar ${count} Livros`,
+    selectAll: "Selecionar todos",
     hint: "Marque dois ou mais Livros para juntar em um só.",
     label: (count: number) => `Junção de ${count} Fontes`,
     undo: "Desfazer Junção",

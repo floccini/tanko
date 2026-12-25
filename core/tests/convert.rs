@@ -554,3 +554,31 @@ fn screentone_pages_keep_the_screen_size_in_mobi_and_azw3() {
         assert!(book.pages[0].len() <= 128 * 1024, "{format:?}");
     }
 }
+
+#[test]
+fn an_image_over_the_reader_limit_keeps_its_original_in_the_file() {
+    // Ruído passa dos 128 KB por imagem da biblioteca: ela vai reduzida para a
+    // leitura, e o original, à parte.
+    let mut state = 1u32;
+    let noise = image::GrayImage::from_fn(1072, 1448, |_, _| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        image::Luma([(state >> 24) as u8])
+    });
+    let mut data = std::io::Cursor::new(Vec::new());
+    noise.write_to(&mut data, ImageFormat::Jpeg).unwrap();
+    let data = data.into_inner();
+    assert!(data.len() > 128 * 1024);
+
+    for format in [Format::Mobi, Format::Azw3] {
+        let sandbox = Sandbox::new();
+        sandbox.select("original");
+        let source = sandbox.cbz("ruido.cbz", &[("1.jpg", data.clone())]);
+
+        let file = book(&sandbox.convert_to(&source, format));
+        let written = std::fs::read(file).unwrap();
+
+        // O cabeçalho do JPEG pode ser reescrito; o resto entra intacto.
+        let tail = &data[data.len() - 64 * 1024..];
+        assert!(written.windows(tail.len()).any(|w| w == tail), "{format:?}");
+    }
+}

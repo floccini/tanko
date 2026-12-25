@@ -7,6 +7,8 @@ App para Windows, feito em Rust, que converte mangás de vários formatos para o
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
 > limpar um Concluído não apaga o arquivo.
+> Título, série, volume e Capa vêm preenchidos (do `ComicInfo.xml` ou do nome da Fonte) e podem ser
+> corrigidos na Fila.
 > O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
 
 ## Objetivo do MVP

@@ -4,7 +4,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type CoreError =
   | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string }
+  | { kind: "unsupportedImage" | "unknownProfile"; name: string }
+  | { kind: "corruptImages" | "noReadableImages"; names: string[] }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
 
 export type Profile = {
@@ -25,14 +26,31 @@ export type Adjustments = {
   contrast: boolean;
 };
 
+export type ReadingDirection = "rtl" | "ltr";
+
+export type DoublePages = "split" | "rotate" | "splitAndRotate";
+
+export type Settings = {
+  format: Format;
+  readingDirection: ReadingDirection;
+  doublePages: DoublePages;
+  adjustments: Adjustments;
+  destination: string | null;
+};
+
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
+  | { type: "restore" | "clearDone" }
   | { type: "add"; sources: string[] }
   | { type: "remove"; id: number }
+  | { type: "locate"; id: number; sources: string[] }
+  | { type: "convertAnyway"; id: number; format: Format }
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
+  | { type: "setReadingDirection"; direction: ReadingDirection }
+  | { type: "setDoublePages"; doublePages: DoublePages }
   | { type: "setAdjustments"; adjustments: Adjustments }
   | { type: "setDestination"; folder: string | null }
   | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
@@ -43,21 +61,25 @@ export type Choice = "replace" | "skip" | "keepBoth";
 
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
-  | { type: "added"; id: number; source: string; title: string }
-  | { type: "removed" | "started"; id: number }
+  | { type: "added" | "located"; id: number; source: string; title: string }
+  | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
-  | { type: "completed"; id: number; book: string; sendToKindle: SendToKindle }
+  | {
+      type: "completed";
+      id: number;
+      book: string;
+      sendToKindle: SendToKindle;
+      missing: string[];
+    }
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 
 export type CoreEvent =
   | BookEvent
+  | { type: "savedDataDamaged" }
+  | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }
-  | {
-      type: "settings";
-      settings: { format: Format; destination: string | null; adjustments: Adjustments };
-      folder: string;
-    }
+  | { type: "settings"; settings: Settings; folder: string }
   | { type: "settingsNotSaved"; error: CoreError }
   | { type: "profiles"; profiles: Profile[]; selected: string }
   | { type: "rejected"; error: CoreError };
@@ -69,4 +91,9 @@ export async function execute(command: CoreCommand, onEvent: (event: CoreEvent) 
   const channel = new Channel<CoreEvent>();
   channel.onmessage = onEvent;
   await invoke("execute", { command, onEvent: channel });
+}
+
+/** Mostra o arquivo do Livro na pasta dele. */
+export async function showBook(book: string) {
+  await invoke("show_book", { book });
 }

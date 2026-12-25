@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   LoaderCircle,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +26,24 @@ const icons = {
   skipped: <CircleSlash aria-hidden className="size-5 shrink-0 text-muted" />,
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
+
+const action =
+  "cursor-pointer rounded-md border border-line px-3 py-1 text-sm font-medium text-ink hover:border-muted";
+
+/** Todas as imagens, roláveis quando são muitas. */
+function ImageList({ names }: { names: string[] }) {
+  return (
+    <ul
+      aria-label={texts.images}
+      tabIndex={0}
+      className="mt-1 max-h-24 overflow-auto text-sm break-all text-muted select-text"
+    >
+      {names.map((name, index) => (
+        <li key={index}>{name}</li>
+      ))}
+    </ul>
+  );
+}
 
 function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> }) {
   const [failed, setFailed] = useState(false);
@@ -49,17 +68,39 @@ function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> })
   );
 }
 
-export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => void }) {
+type Props = {
+  book: QueuedBook;
+  onRemove: () => void;
+  onLocate: (folder: boolean) => void;
+  onShow: () => void;
+  onConvertAnyway: () => void;
+};
+
+export function BookRow({ book, onRemove, onLocate, onShow, onConvertAnyway }: Props) {
   const { state } = book;
+  const incomplete = state.step === "done" && state.missing.length > 0;
+  const missing = state.step === "failed" && state.error.kind === "sourceNotFound";
+  const removeLabel =
+    state.step === "done" ? texts.clear(book.title) : texts.remove(book.title);
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
-      {icons[state.step]}
+      {incomplete ? (
+        <TriangleAlert aria-hidden className="size-5 shrink-0 text-danger" />
+      ) : (
+        icons[state.step]
+      )}
       <div className="min-w-0 flex-1">
         <p className="font-semibold break-all select-text" title={book.source}>
           {book.title}
         </p>
-        <p className="text-sm text-muted">{texts.states[state.step]}</p>
+        <p className="text-sm text-muted">
+          {missing
+            ? texts.sourceMissing
+            : incomplete
+              ? texts.incomplete(state.missing.length)
+              : texts.states[state.step]}
+        </p>
         {state.step === "converting" && (
           <Progress.Root
             aria-label={texts.progressLabel(book.title)}
@@ -72,14 +113,45 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
           </Progress.Root>
         )}
         {state.step === "done" && (
-          <p className="text-sm break-all text-muted select-text">{state.book}</p>
+          <>
+            <p className="text-sm break-all text-muted select-text">{state.book}</p>
+            <Button className={`${action} mt-2`} onClick={onShow}>
+              {texts.showBook}
+            </Button>
+          </>
         )}
+        {incomplete && <ImageList names={state.missing} />}
         {state.step === "done" && state.sendToKindle && (
           <SendToKindleButton verdict={state.sendToKindle} />
         )}
-        {state.step === "failed" && (
+        {missing && (
+          <>
+            <p className="text-sm break-all text-muted select-text">{book.source}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button className={action} onClick={() => onLocate(false)}>
+                {texts.locateFile}
+              </Button>
+              <Button className={action} onClick={() => onLocate(true)}>
+                {texts.locateFolder}
+              </Button>
+              <Button className={action} onClick={onRemove}>
+                {texts.removeMissing}
+              </Button>
+            </div>
+          </>
+        )}
+        {state.step === "failed" && !missing && (
           <div className="mt-1 text-sm text-danger">
             <p className="font-medium break-words">{errorText(state.error)}</p>
+            {"names" in state.error && <ImageList names={state.error.names} />}
+            {state.error.kind === "corruptImages" && (
+              <Button
+                className="mt-2 cursor-pointer rounded-md border border-line bg-raised px-3 py-1.5 font-medium text-ink hover:border-muted"
+                onClick={onConvertAnyway}
+              >
+                {texts.convertAnyway}
+              </Button>
+            )}
             {"detail" in state.error && (
               <details className="mt-1 text-muted">
                 <summary className="cursor-pointer">{texts.detail}</summary>
@@ -92,8 +164,8 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
       {state.step !== "converting" && (
         <Button
           className="size-8 shrink-0 cursor-pointer rounded-md text-muted hover:bg-line hover:text-ink"
-          aria-label={texts.remove(book.title)}
-          title={texts.remove(book.title)}
+          aria-label={removeLabel}
+          title={removeLabel}
           onClick={onRemove}
         >
           <X aria-hidden className="mx-auto size-4" />

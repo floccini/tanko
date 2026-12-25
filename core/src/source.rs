@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
 use crate::{Error, natural};
@@ -15,7 +16,8 @@ use crate::{Error, natural};
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// O que o usuário entrega para virar um Livro.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Source {
     /// Um CBZ, um ZIP, uma pasta ou uma imagem.
     Path(PathBuf),
@@ -60,6 +62,14 @@ impl Source {
             Source::Path(path) => path,
             // `group` nunca forma uma Fonte sem imagens.
             Source::Images(paths) => &paths[0],
+        }
+    }
+
+    /// Se tudo o que a Fonte reúne ainda está no lugar.
+    pub fn exists(&self) -> bool {
+        match self {
+            Source::Path(path) => path.exists(),
+            Source::Images(paths) => paths.iter().all(|path| path.exists()),
         }
     }
 
@@ -260,12 +270,12 @@ impl Pages {
     pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
         let Image { name, origin } = &self.images[page];
         let name = name.clone();
-        let corrupt = || Error::CorruptImage { name: name.clone() };
+        let corrupt = || Error::corrupt(&name);
         let data = match origin {
-            Origin::File(path) => {
-                let file = File::open(path).map_err(Error::unreadable)?;
-                read_limited(file).map_err(Error::unreadable)?
-            }
+            // Um arquivo que não abre é uma imagem com defeito, não a Fonte toda.
+            Origin::File(path) => File::open(path)
+                .and_then(read_limited)
+                .map_err(|_| corrupt())?,
             Origin::Entry(index) => {
                 let zip = self.zip.as_mut().ok_or_else(corrupt)?;
                 let entry = zip.by_index(*index).map_err(|error| match error {

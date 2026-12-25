@@ -1,9 +1,9 @@
 use std::{io, path::Path};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Por que um Livro não foi gerado. Os textos para o usuário ficam nas cascas.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Error {
     SourceNotFound,
@@ -16,8 +16,13 @@ pub enum Error {
     UnsupportedImage {
         name: String,
     },
-    CorruptImage {
-        name: String,
+    /// Imagens que não puderam ser lidas. O usuário pode converter sem elas.
+    CorruptImages {
+        names: Vec<String>,
+    },
+    /// Nenhuma imagem da Fonte pôde ser lida, então não há o que converter.
+    NoReadableImages {
+        names: Vec<String>,
     },
     /// A pasta de destino não existe.
     FolderNotFound {
@@ -40,6 +45,12 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn corrupt(name: &str) -> Self {
+        Self::CorruptImages {
+            names: vec![name.to_string()],
+        }
+    }
+
     pub(crate) fn write(error: impl Into<io::Error>) -> Self {
         let error = error.into();
         match error.kind() {

@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Choice, Error, Folders, Format,
+    Choice, DoublePages, Error, Folders, Format, ReadingDirection,
     adjust::{Adjustments, Histogram},
     converter::Converter,
     destination::{self, Destination},
@@ -20,6 +20,19 @@ use crate::{
     profile::{self, Profile},
     source::{Pages, Source},
 };
+
+/// Apaga o que uma conversão interrompida deixou pelo caminho: a área de
+/// trabalho e as cópias pela metade nas pastas de destino.
+pub fn remove_leftovers(work: &Path, destinations: &[&Path]) {
+    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("job-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    for dir in destinations {
+        destination::remove_temporaries(dir);
+    }
+}
 
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
 struct WorkDir(PathBuf);
@@ -43,18 +56,43 @@ impl Drop for WorkDir {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
+/// Um Livro gravado.
+pub struct Made {
+    pub path: PathBuf,
+    /// Imagens que ficaram de fora, em ordem de leitura.
+    pub missing: Vec<String>,
+}
+
+/// As escolhas para um Livro.
+pub struct Options {
+    pub profile: &'static Profile,
+    pub adjustments: Adjustments,
+    pub format: Format,
+    pub direction: ReadingDirection,
+    pub double_pages: DoublePages,
+    /// O Livro sai sem as imagens que não puderam ser lidas; sem isto,
+    /// qualquer uma delas impede o Livro.
+    pub skip_corrupt: bool,
+}
+
+/// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     destination: &Destination,
     source: &Source,
-    profile: &Profile,
-    adjustments: &Adjustments,
-    format: Format,
+    options: &Options,
     on_progress: &mut dyn FnMut(usize, usize),
     ask: &mut dyn FnMut(&Path) -> Choice,
-) -> Result<Option<PathBuf>, Error> {
+) -> Result<Option<Made>, Error> {
+    let &Options {
+        profile,
+        adjustments,
+        format,
+        direction,
+        double_pages,
+        skip_corrupt,
+    } = options;
     let mut pages = Pages::open(source)?;
     let title = source.title();
 
@@ -77,7 +115,7 @@ pub fn make(
         .or(profile::default().screen)
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
-    let mut epub = EpubWriter::new(out, screen)?;
+    let mut epub = EpubWriter::new(out, screen, direction)?;
     // O contraste é medido no Livro inteiro antes da primeira Página, para
     // sair igual em todas.
     let measuring = if adjustments.contrast && profile.screen.is_some() {
@@ -85,36 +123,64 @@ pub fn make(
     } else {
         0
     };
-    // Um passo por imagem medida, um por Página e um para gravar o Livro.
+    // Um passo por imagem medida, um por imagem da Fonte convertida e um para
+    // gravar o Livro.
     let total = measuring + pages.len() + 1;
     let mut tones = Histogram::default();
     for index in 0..measuring {
         // O que não puder ser lido é recusado na hora de virar Página.
         if let Ok((_, data)) = pages.read(index) {
-            page::measure(&data, profile, adjustments, &mut tones);
+            page::measure(&data, profile, &adjustments, &mut tones);
         }
         on_progress(index + 1, total);
     }
     let levels = tones.levels();
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    direction.code().hash(&mut hash);
+    // Segue até o fim para o usuário saber de todas as imagens de uma vez.
+    let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
-        if let Some(chapter) = pages.chapter(page)
-            && chapters.insert(chapter.clone())
-        {
-            chapter.hash(&mut hash);
-            epub.chapter(&chapter);
+        match pages.read(page).and_then(|(name, data)| {
+            page::render(
+                &name,
+                data,
+                profile,
+                &adjustments,
+                levels.as_ref(),
+                direction,
+                double_pages,
+            )
+        }) {
+            Ok(views) => {
+                // Só aqui, para o Capítulo apontar para uma Página que existe.
+                if let Some(chapter) = pages.chapter(page)
+                    && chapters.insert(chapter.clone())
+                {
+                    chapter.hash(&mut hash);
+                    epub.chapter(&chapter);
+                }
+                for page::Page {
+                    jpeg,
+                    width,
+                    height,
+                } in views
+                {
+                    jpeg.hash(&mut hash);
+                    epub.page(&jpeg, width, height)?;
+                }
+            }
+            Err(Error::CorruptImages { names }) => missing.extend(names),
+            Err(error) => return Err(error),
         }
-        let (name, data) = pages.read(page)?;
-        let page::Page {
-            jpeg,
-            width,
-            height,
-        } = page::render(&name, data, profile, adjustments, levels.as_ref())?;
-        jpeg.hash(&mut hash);
-        epub.page(&jpeg, width, height)?;
         on_progress(measuring + page + 1, total);
+    }
+    if missing.len() == pages.len() {
+        return Err(Error::NoReadableImages { names: missing });
+    }
+    if !skip_corrupt && !missing.is_empty() {
+        return Err(Error::CorruptImages { names: missing });
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
@@ -130,5 +196,5 @@ pub fn make(
     if path.is_some() {
         on_progress(total, total);
     }
-    Ok(path)
+    Ok(path.map(|path| Made { path, missing }))
 }

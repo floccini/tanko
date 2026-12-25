@@ -1,47 +1,124 @@
 import { Checkbox } from "@base-ui/react/checkbox";
-import { Collapsible } from "@base-ui/react/collapsible";
-import { Check, ChevronRight } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import { Check, SlidersHorizontal } from "lucide-react";
 import { useId } from "react";
 
-import type { Adjustments } from "./core";
+import type { Adjustments, DoublePages, ReadingDirection } from "./core";
 import { texts } from "./i18n/pt-BR";
 
-type Props = {
+export type Choices = {
+  readingDirection: ReadingDirection;
+  doublePages: DoublePages;
   adjustments: Adjustments;
-  /** O Perfil "Original" ignora os ajustes das imagens. */
-  original: boolean;
-  disabled: boolean;
-  onChange: (adjustments: Adjustments) => void;
 };
 
-/** As opções que quase ninguém precisa mudar. Começa recolhida. */
-export function AdvancedOptions({ adjustments, original, disabled, onChange }: Props) {
-  const option = (key: keyof Adjustments, blocked = false) => (
-    <Option
+type Props = {
+  choices: Choices;
+  /** O Perfil "Original" não altera as imagens. */
+  keepsImages: boolean;
+  disabled: boolean;
+  onDirection: (direction: ReadingDirection) => void;
+  onDoublePages: (doublePages: DoublePages) => void;
+  onAdjustments: (adjustments: Adjustments) => void;
+};
+
+/** O que quase ninguém precisa mudar, fora da tela principal. */
+export function AdvancedOptions({
+  choices,
+  keepsImages,
+  disabled,
+  onDirection,
+  onDoublePages,
+  onAdjustments,
+}: Props) {
+  const { adjustments } = choices;
+  const toggle = (key: keyof Adjustments, blocked = false) => (
+    <Toggle
       {...texts.adjustments[key]}
       checked={adjustments[key]}
-      disabled={disabled || original || blocked}
-      onChange={(checked) => onChange({ ...adjustments, [key]: checked })}
+      disabled={keepsImages || blocked}
+      onChange={(checked) => onAdjustments({ ...adjustments, [key]: checked })}
     />
   );
 
   return (
-    <Collapsible.Root>
-      <Collapsible.Trigger className="flex cursor-pointer items-center gap-1 rounded-md text-sm text-muted hover:text-ink [&[data-panel-open]>svg]:rotate-90">
-        <ChevronRight aria-hidden className="size-4" />
+    <Popover.Root>
+      <Popover.Trigger
+        disabled={disabled}
+        className="flex cursor-pointer items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-sm hover:border-muted data-[disabled]:cursor-default data-[disabled]:opacity-50"
+      >
+        <SlidersHorizontal aria-hidden className="size-4" />
         {texts.advanced}
-      </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-2 flex max-h-40 flex-col gap-2 overflow-auto p-1">
-        {original && <p className="text-sm text-muted">{texts.originalIgnores}</p>}
-        {option("cropMargins")}
-        {option("cropPageNumbers", !adjustments.cropMargins)}
-        {option("contrast")}
-      </Collapsible.Panel>
-    </Collapsible.Root>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={12}>
+          <Popover.Popup className="flex max-h-(--available-height) w-80 flex-col gap-4 overflow-auto rounded-xl border border-line bg-raised p-4 text-ink shadow-lg">
+            <Popover.Title className="font-semibold">{texts.advanced}</Popover.Title>
+            <Choice
+              label={texts.readingDirection}
+              value={choices.readingDirection}
+              options={texts.readingDirections}
+              onChange={onDirection}
+            />
+            <Choice
+              label={texts.doublePages}
+              value={choices.doublePages}
+              options={texts.doublePagesOptions}
+              disabled={keepsImages}
+              note={keepsImages ? texts.doublePagesOriginal : undefined}
+              onChange={onDoublePages}
+            />
+            {toggle("cropMargins")}
+            {toggle("cropPageNumbers", !adjustments.cropMargins)}
+            {toggle("contrast")}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
-type OptionProps = {
+type ChoiceProps<Value extends string> = {
+  label: string;
+  value: Value;
+  options: Record<Value, { name: string; help: string }>;
+  disabled?: boolean;
+  /** Substitui a ajuda da opção escolhida. */
+  note?: string;
+  onChange: (value: Value) => void;
+};
+
+function Choice<Value extends string>(props: ChoiceProps<Value>) {
+  const id = useId();
+  const help = `${id}-help`;
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-sm font-medium">
+        {props.label}
+      </label>
+      <select
+        id={id}
+        aria-describedby={help}
+        className="cursor-pointer rounded-md border border-line bg-raised px-3 py-2 text-sm text-ink hover:border-muted disabled:cursor-default disabled:opacity-50"
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(event) => props.onChange(event.target.value as Value)}
+      >
+        {(Object.keys(props.options) as Value[]).map((option) => (
+          <option key={option} value={option}>
+            {props.options[option].name}
+          </option>
+        ))}
+      </select>
+      <p id={help} className="text-sm text-muted">
+        {props.note ?? props.options[props.value].help}
+      </p>
+    </div>
+  );
+}
+
+type ToggleProps = {
   name: string;
   help: string;
   checked: boolean;
@@ -49,7 +126,7 @@ type OptionProps = {
   onChange: (checked: boolean) => void;
 };
 
-function Option({ name, help, checked, disabled, onChange }: OptionProps) {
+function Toggle({ name, help, checked, disabled, onChange }: ToggleProps) {
   const id = useId();
   return (
     <div className="flex items-start gap-2">

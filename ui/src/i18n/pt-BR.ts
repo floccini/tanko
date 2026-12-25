@@ -18,9 +18,24 @@ export const texts = {
     },
     epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
   },
-  formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
   advanced: "Avançado",
-  originalIgnores: "O Perfil “Original” não altera as imagens.",
+  readingDirection: "Sentido de leitura",
+  readingDirections: {
+    rtl: { name: "Da direita para a esquerda", help: "Mangá." },
+    ltr: { name: "Da esquerda para a direita", help: "HQ ocidental." },
+  },
+  doublePages: "Páginas duplas",
+  doublePagesOptions: {
+    split: { name: "Dividir ao meio", help: "Cada metade vira uma Página, na ordem de leitura." },
+    rotate: { name: "Girar a imagem inteira", help: "Vire o Kindle de lado para ler." },
+    splitAndRotate: {
+      name: "Metades e inteira girada",
+      help: "As duas metades e, em seguida, a imagem inteira de lado.",
+    },
+  },
+  doublePagesOriginal: "O Perfil Original não altera as imagens.",
+  choiceNotSaved: "Não consegui guardar esta escolha. Continua valendo a anterior.",
+  formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
   adjustments: {
     cropMargins: {
       name: "Cortar bordas vazias",
@@ -48,7 +63,30 @@ export const texts = {
     skipped: "Pulado: o arquivo já existe",
   },
   remove: (title: string) => `Tirar “${title}” da Fila`,
+  clear: (title: string) => `Limpar “${title}” dos Concluídos (o arquivo fica)`,
+  done: (count: number) => `Concluídos (${count})`,
+  clearAll: "Limpar tudo",
+  showBook: "Abrir pasta",
+  sourceMissing: "Fonte não encontrada",
+  locateFile: "Localizar arquivo",
+  locateFolder: "Localizar pasta",
+  removeMissing: "Remover",
+  locateTitle: (title: string) => `Onde está “${title}” agora?`,
+  closeTitle: "Fechar o Tankō?",
+  closeQuestion:
+    "Há uma conversão em andamento. Se fechar agora, o Livro volta para a Fila e terá de ser convertido de novo.",
+  closeConfirm: "Fechar",
+  closeCancel: "Continuar convertendo",
+  notSaved: "Não consegui salvar a Fila. Ela pode voltar diferente quando o Tankō for reaberto.",
+  damaged: "Parte da Fila salva estava danificada e não voltou. Nenhum arquivo foi apagado.",
+  showFailed: "Não achei o Livro. Ele pode ter sido movido ou apagado.",
   progressLabel: (title: string) => `Progresso de “${title}”`,
+  incomplete: (count: number) =>
+    count === 1
+      ? "Livro pronto, com Páginas faltando: 1 imagem ficou de fora"
+      : `Livro pronto, com Páginas faltando: ${count} imagens ficaram de fora`,
+  images: "Imagens com defeito",
+  convertAnyway: "Converter mesmo assim",
   summary: (done: number, failed: number, skipped: number) =>
     [
       done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),
@@ -84,7 +122,11 @@ export const texts = {
       "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
     unsupportedImage: (name: string) =>
       `A imagem “${name}” é de um tipo não aceito. Converta para JPEG, PNG ou WebP.`,
-    corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
+    corruptImages: (count: number) =>
+      count === 1
+        ? "1 imagem está corrompida. Nenhum Livro foi gerado."
+        : `${count} imagens estão corrompidas. Nenhum Livro foi gerado.`,
+    noReadableImages: () => "Nenhuma imagem pôde ser lida. Nenhum Livro foi gerado.",
     folderNotFound: (folder: string) =>
       `A pasta “${folder}” não existe. Conecte o disco ou escolha outra em “Mudar pasta”.`,
     folderDenied: (folder: string) =>

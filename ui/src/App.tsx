@@ -2,82 +2,125 @@ import { Button } from "@base-ui/react/button";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { AdvancedOptions } from "./AdvancedOptions";
+import { AdvancedOptions, type Choices } from "./AdvancedOptions";
 import { BookRow } from "./BookRow";
 import { ConflictDialog } from "./ConflictDialog";
 import {
   execute,
   type Adjustments,
+  showBook,
   type Choice,
   type CoreCommand,
   type CoreEvent,
   type Format,
 } from "./core";
+import { DoneBooks } from "./DoneBooks";
 import { errorText } from "./errors";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
-import { queueReducer } from "./queue";
+import { queueReducer, type QueuedBook } from "./queue";
 import { primary, quiet } from "./styles";
 
 const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
-  const [converting, setConverting] = useState(false);
+  // Pedidos de conversão sem resposta: "Converter mesmo assim" pode entrar no
+  // meio de outra.
+  const [runs, setRuns] = useState(0);
+  const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [summary, setSummary] = useState({ done: 0, failed: 0, skipped: 0 });
   const [dragging, setDragging] = useState(false);
+  // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
+  const running = useRef(0);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
   // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
   const [saving, setSaving] = useState(false);
-
   // Vazio até o núcleo dizer qual foi a última escolha.
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
-  const [adjustments, setAdjustments] = useState<Adjustments | null>(null);
+  const [choices, setChoices] = useState<Choices | null>(null);
   const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
-  const receive = useCallback((event: CoreEvent) => {
-    switch (event.type) {
-      case "conflict":
-        setConflict(event);
-        break;
-      case "settings":
-        setChosenFormat(event.settings.format);
-        setAdjustments(event.settings.adjustments);
-        setFormatNotSaved(false);
-        setDestination({ folder: event.folder, custom: event.settings.destination !== null });
-        break;
-      case "settingsNotSaved":
-        setFormatNotSaved(true);
-        break;
-      case "profiles":
-        setProfiles({ list: event.profiles, selected: event.selected });
-        break;
-      case "rejected":
-        setBroken(errorText(event.error));
-        break;
-      default:
-        dispatch(event);
-    }
+  const notice = useCallback((text: string) => {
+    setNotices((all) => (all.includes(text) ? all : [...all, text]));
   }, []);
 
+  const receive = useCallback(
+    (event: CoreEvent) => {
+      switch (event.type) {
+        case "notSaved":
+          notice(texts.notSaved);
+          break;
+        case "savedDataDamaged":
+          notice(texts.damaged);
+          break;
+        case "conflict":
+          setConflict(event);
+          break;
+        case "settings":
+          setChosenFormat(event.settings.format);
+          setChoices(event.settings);
+          setFormatNotSaved(false);
+          setDestination({ folder: event.folder, custom: event.settings.destination !== null });
+          break;
+        case "settingsNotSaved":
+          setFormatNotSaved(true);
+          break;
+        case "profiles":
+          setProfiles({ list: event.profiles, selected: event.selected });
+          break;
+        case "rejected":
+          setBroken(errorText(event.error));
+          break;
+        default:
+          dispatch(event);
+      }
+    },
+    [notice],
+  );
+
   const send = useCallback(
-    async (command: CoreCommand) => {
+    async (command: CoreCommand, watch?: (event: CoreEvent) => void) => {
       setBroken(null);
       try {
-        await execute(command, receive);
+        await execute(command, (event) => {
+          watch?.(event);
+          receive(event);
+        });
       } catch (error) {
         setBroken(`${texts.errors.unexpected()} ${String(error)}`);
       }
     },
     [receive],
   );
+
+  useEffect(() => {
+    void send({ type: "restore" });
+  }, [send]);
+
+  useEffect(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      if (running.current === 0) return;
+      const close = await ask(texts.closeQuestion, {
+        title: texts.closeTitle,
+        kind: "warning",
+        okLabel: texts.closeConfirm,
+        cancelLabel: texts.closeCancel,
+      });
+      if (!close) event.preventDefault();
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, []);
 
   const add = useCallback(
     (sources: string[]) => {
@@ -93,6 +136,10 @@ export function App() {
     });
     return () => void unlisten.then((stop) => stop());
   }, [add]);
+
+  const fileFilters = [
+    { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
+  ];
 
   useEffect(() => {
     void send({ type: "loadSettings" });
@@ -112,10 +159,17 @@ export function App() {
     setSaving(false);
   }
 
-  async function changeAdjustments(chosen: Adjustments) {
-    setAdjustments(chosen);
+  // A conversão lê estas escolhas do disco: se não gravar, a tela volta à anterior.
+  async function changeChoices(command: CoreCommand, change: Partial<Choices>) {
+    setChoices((current) => current && { ...current, ...change });
     setSaving(true);
-    await send({ type: "setAdjustments", adjustments: chosen });
+    let refused = false;
+    await execute(command, (event) => {
+      if (event.type === "rejected") refused = true;
+      else receive(event);
+    }).catch(() => (refused = true));
+    if (refused) await send({ type: "loadSettings" });
+    setBroken(refused ? texts.choiceNotSaved : null);
     setSaving(false);
   }
 
@@ -124,9 +178,7 @@ export function App() {
     const paths = await open({
       title: texts.filesDialogTitle,
       multiple: true,
-      filters: [
-        { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
-      ],
+      filters: fileFilters,
     });
     if (paths) add(paths);
   }
@@ -147,29 +199,61 @@ export function App() {
     void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
   }
 
-  async function start() {
-    if (!format) return;
-    setConverting(true);
-    await send({ type: "convertQueue", format });
-    setConverting(false);
+  async function convert(command: CoreCommand) {
+    // "Converter mesmo assim" pode entrar no meio de outra conversão: o resumo
+    // só recomeça quando não há nenhuma.
+    if (running.current === 0) setSummary({ done: 0, failed: 0, skipped: 0 });
+    running.current += 1;
+    setRuns((n) => n + 1);
+    await send(command, (event) => {
+      const step = { completed: "done", failed: "failed", skipped: "skipped" } as const;
+      if (event.type === "completed" || event.type === "failed" || event.type === "skipped") {
+        const key = step[event.type];
+        setSummary((s) => ({ ...s, [key]: s[key] + 1 }));
+      }
+    });
+    running.current -= 1;
+    setRuns((n) => n - 1);
   }
 
-  const count = (step: "done" | "failed" | "skipped") =>
-    books.filter((b) => b.state.step === step).length;
-  const done = count("done");
-  const failed = count("failed");
-  const skipped = count("skipped");
-  // Os que falharam ou foram pulados podem ser tentados de novo.
-  const pending = books.length - done;
+  async function locate({ id, title }: QueuedBook, directory: boolean) {
+    const chosen = await open({
+      title: texts.locateTitle(title),
+      directory,
+      multiple: !directory,
+      filters: directory ? undefined : fileFilters,
+    });
+    if (chosen) await send({ type: "locate", id, sources: [chosen].flat() });
+  }
+
+  const row = (book: QueuedBook) => (
+    <BookRow
+      key={book.id}
+      book={book}
+      onRemove={() => void send({ type: "remove", id: book.id })}
+      onConvertAnyway={() =>
+        format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
+      }
+      onLocate={(folder) => void locate(book, folder)}
+      onShow={() => {
+        if (book.state.step !== "done") return;
+        showBook(book.state.book).catch(() => notice(texts.showFailed));
+      }}
+    />
+  );
+
+  // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
+  const pending = books.filter((b) => b.state.step !== "done");
+  const finished = books.filter((b) => b.state.step === "done");
 
   return (
-    <main className="flex h-full flex-col gap-4 p-6">
+    <main className="flex h-full flex-col gap-4 overflow-auto p-6">
       <section
-        className={`flex min-h-0 flex-1 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+        className={`flex min-h-44 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
           dragging ? "border-accent" : "border-line"
         }`}
       >
-        {books.length === 0 ? (
+        {pending.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto text-center">
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
@@ -186,7 +270,7 @@ export function App() {
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="font-semibold">{texts.queue(books.length)}</h1>
+              <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
               <div className="flex flex-wrap gap-2">
                 <Button className={quiet} onClick={chooseFiles}>
                   {texts.addFiles}
@@ -197,22 +281,29 @@ export function App() {
               </div>
             </div>
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
-              {books.map((book) => (
-                <BookRow
-                  key={book.id}
-                  book={book}
-                  onRemove={() => void send({ type: "remove", id: book.id })}
-                />
-              ))}
+              {pending.map(row)}
             </ul>
           </>
         )}
       </section>
 
+      {finished.length > 0 && (
+        <div className="flex max-h-64 shrink-0 flex-col">
+          <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
+            {finished.map(row)}
+          </DoneBooks>
+        </div>
+      )}
+
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
-        {!converting && done + failed + skipped > 0 && (
-          <p>{texts.summary(done, failed, skipped)}</p>
+        {notices.map((text) => (
+          <p key={text} className="text-danger">
+            {text}
+          </p>
+        ))}
+        {!converting && summary.done + summary.failed + summary.skipped > 0 && (
+          <p>{texts.summary(summary.done, summary.failed, summary.skipped)}</p>
         )}
       </div>
 
@@ -248,15 +339,6 @@ export function App() {
         </div>
       )}
 
-      {adjustments && (
-        <AdvancedOptions
-          adjustments={adjustments}
-          original={profiles?.selected === "original"}
-          disabled={converting}
-          onChange={changeAdjustments}
-        />
-      )}
-
       <footer className="flex flex-col gap-3">
         {destination && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -281,10 +363,29 @@ export function App() {
           {profiles && (
             <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
           )}
+          {choices && (
+            <AdvancedOptions
+              choices={choices}
+              keepsImages={profiles?.selected === "original"}
+              disabled={converting}
+              onDirection={(direction) =>
+                void changeChoices(
+                  { type: "setReadingDirection", direction },
+                  { readingDirection: direction },
+                )
+              }
+              onAdjustments={(adjustments: Adjustments) =>
+                void changeChoices({ type: "setAdjustments", adjustments }, { adjustments })
+              }
+              onDoublePages={(doublePages) =>
+                void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
+              }
+            />
+          )}
           <Button
             className={`${primary} ml-auto`}
-            disabled={!format || pending === 0 || converting || saving}
-            onClick={start}
+            disabled={!format || pending.length === 0 || converting || saving}
+            onClick={() => format && void convert({ type: "convertQueue", format })}
           >
             {converting ? texts.converting : texts.convert}
           </Button>

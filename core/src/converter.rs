@@ -24,12 +24,12 @@ impl Converter for KindlingMobi {
     fn convert(&self, epub: &Path, output: &Path) -> Result<(), Error> {
         // A biblioteca é nova: um pânico nela vira falha deste Livro, não do app.
         std::panic::catch_unwind(|| build(epub, output))
-            .unwrap_or_else(|panic| Err(message(&*panic)))
+            .unwrap_or_else(|panic| Err(panic_message(&*panic)))
             .map_err(|detail| Error::Converter { detail })
     }
 }
 
-fn message(panic: &(dyn Any + Send)) -> String {
+pub(crate) fn panic_message(panic: &(dyn Any + Send)) -> String {
     panic
         .downcast_ref::<&str>()
         .map(|s| (*s).to_string())

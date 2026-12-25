@@ -56,12 +56,12 @@ jobs:
           if [[ "$VERSAO" == *-* ]]; then previa=(--prerelease); fi
           # Um arquivo que falte para a publicação inteira.
           arquivos=()
-          for nome in _x64-setup.exe _amd64.AppImage _amd64.deb _x86_64.rpm _universal.dmg; do
+          for nome in _x64-setup.exe _amd64.AppImage _amd64.deb _x86_64.rpm _aarch64.dmg; do
             arquivo="pacotes/Tanko_${VERSAO}${nome}"
             test -f "$arquivo" || { echo "::error::Falta $arquivo"; exit 1; }
             arquivos+=("$arquivo")
           done
-          arquivos+=("pacotes/Tanko_${VERSAO}_universal.app.tar.gz")
+          arquivos+=("pacotes/Tanko_${VERSAO}_aarch64.app.tar.gz")
           # O que o app instalado lê para se atualizar. Uma assinatura que não
           # confere com a chave do app para a publicação.
           sudo apt-get update -qq && sudo apt-get install -y -qq minisign

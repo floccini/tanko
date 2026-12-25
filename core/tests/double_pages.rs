@@ -177,16 +177,17 @@ fn both_choices_are_remembered_without_undoing_each_other() {
 
     let events = sandbox.execute(Command::LoadSettings);
 
+    let [Event::Settings { settings, .. }] = events.as_slice() else {
+        panic!("esperava as configurações, veio {events:?}");
+    };
     assert_eq!(
-        events,
-        [Event::Settings {
-            settings: Settings {
-                profile: "paperwhite-2018".into(),
-                reading_direction: ReadingDirection::LeftToRight,
-                double_pages: DoublePages::SplitAndRotate,
-                ..Settings::default()
-            }
-        }]
+        *settings,
+        Settings {
+            profile: "paperwhite-2018".into(),
+            reading_direction: ReadingDirection::LeftToRight,
+            double_pages: DoublePages::SplitAndRotate,
+            ..Settings::default()
+        }
     );
 }
 

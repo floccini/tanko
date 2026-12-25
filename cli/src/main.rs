@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, path::PathBuf, process::ExitCode};
 
-use tanko_core::{Command, Core, Event, Folders, Format, SendToKindle};
+use tanko_core::{Choice, Command, Core, Event, Folders, Format, SendToKindle};
 
 const USAGE: &str = "uso: tanko-cli [--mobi | --azw3 | --epub] [--perfil <id>] \
 <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
@@ -51,9 +51,13 @@ fn main() -> ExitCode {
         Event::Completed {
             book,
             send_to_kindle,
+            missing,
             ..
         } => {
             eprintln!("Pronto: {}", book.display());
+            if !missing.is_empty() {
+                eprintln!("Páginas faltando: {}", missing.join(", "));
+            }
             if send_to_kindle == Some(SendToKindle::TooLarge) {
                 eprintln!("Acima de 200 MB: a página do Send to Kindle vai recusar.");
             }
@@ -62,10 +66,24 @@ fn main() -> ExitCode {
             eprintln!("Falhou: {error:?}");
             failed.set(true);
         }
-        Event::Started { .. }
+        // A linha de comando nunca sobrescreve: fica com os dois.
+        Event::Conflict { id, .. } => core.execute(
+            Command::ResolveConflict {
+                id,
+                choice: Choice::KeepBoth,
+                apply_to_all: true,
+            },
+            |_| {},
+        ),
+        Event::Waiting { .. }
+        | Event::Started { .. }
         | Event::Removed { .. }
+        | Event::Located { .. }
+        | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }
+        | Event::NotSaved { .. }
+        | Event::SavedDataDamaged
         | Event::Profiles { .. } => {}
     };
     if let Some(id) = profile {

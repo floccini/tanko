@@ -2,9 +2,13 @@
 //!
 //! A interface pública são os [`Command`]s recebidos e os [`Event`]s emitidos.
 //! As pastas são informadas por quem usa o núcleo.
+//!
+//! A Fila e os Concluídos são gravados a cada mudança; [`Command::Restore`] os
+//! traz de volta.
 
 mod book;
 mod converter;
+mod destination;
 mod epub;
 mod error;
 mod format;
@@ -15,15 +19,18 @@ mod queue;
 mod reading;
 mod settings;
 mod source;
+mod store;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 
+pub use destination::Choice;
+use destination::Destination;
 pub use error::Error;
 pub use format::Format;
 pub use profile::Profile;
@@ -34,7 +41,7 @@ use source::Source;
 /// Onde o núcleo grava.
 #[derive(Debug, Clone)]
 pub struct Folders {
-    /// Pasta dos Livros prontos.
+    /// Pasta padrão dos Livros prontos.
     pub books: PathBuf,
     /// Área de trabalho, para arquivos intermediários.
     pub work: PathBuf,
@@ -42,23 +49,35 @@ pub struct Folders {
     pub data: PathBuf,
 }
 
-/// Identifica um Livro na Fila enquanto o núcleo está aberto.
+/// Identifica um Livro na Fila ou nos Concluídos, também depois de reabrir.
 pub type BookId = u64;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Command {
+    /// Traz de volta a sessão anterior, um Livro por vez, e apaga as sobras de
+    /// uma conversão interrompida. Nada é convertido sozinho.
+    Restore,
     /// Põe na Fila o que foi solto ou escolhido em um mesmo gesto. Cada arquivo
     /// ou pasta é uma Fonte e vira um Livro; as imagens soltas juntas formam uma
     /// só. As Fontes entram em ordem natural.
     Add { sources: Vec<PathBuf> },
-    /// Tira um Livro da Fila. Não vale para o que está sendo convertido.
+    /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
+    /// convertido. Nenhum arquivo é apagado.
     Remove { id: BookId },
+    /// Esvazia os Concluídos. Nenhum arquivo é apagado.
+    ClearDone,
+    /// Aponta onde está agora a Fonte de um Livro que mudou de lugar. Vários
+    /// caminhos são as imagens soltas de uma mesma Fonte.
+    Locate { id: BookId, sources: Vec<PathBuf> },
     /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
     ConvertQueue { format: Format },
-    /// Pede as configurações guardadas.
+    /// Converte um Livro da Fila sem as imagens corrompidas, no Formato
+    /// pedido. Havendo uma conversão em andamento, ele entra no fim dela.
+    ConvertAnyway { id: BookId, format: Format },
+    /// Pede as configurações; a resposta é [`Event::Settings`].
     LoadSettings,
     /// Lembra o Formato escolhido.
     SetFormat { format: Format },
@@ -67,6 +86,17 @@ pub enum Command {
     /// Lembra o tratamento das Páginas duplas.
     #[serde(rename_all = "camelCase")]
     SetDoublePages { double_pages: DoublePages },
+    /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
+    /// Vale a partir da próxima conversão.
+    SetDestination { folder: Option<PathBuf> },
+    /// Responde a um [`Event::Conflict`]. Com `apply_to_all`, a escolha vale
+    /// para os próximos conflitos da mesma conversão.
+    #[serde(rename_all = "camelCase")]
+    ResolveConflict {
+        id: BookId,
+        choice: Choice,
+        apply_to_all: bool,
+    },
     /// Pede os Perfis; a resposta é [`Event::Profiles`].
     ListProfiles,
     /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
@@ -86,6 +116,16 @@ pub enum Event {
     Removed {
         id: BookId,
     },
+    /// A Fonte do Livro mudou; ele volta a esperar na Fila.
+    Located {
+        id: BookId,
+        source: PathBuf,
+        title: String,
+    },
+    /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
+    Waiting {
+        id: BookId,
+    },
     Started {
         id: BookId,
     },
@@ -97,6 +137,8 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Imagens que ficaram de fora: o Livro tem Páginas faltando.
+        missing: Vec<String>,
         /// Preenchido quando o Livro é um EPUB.
         #[serde(rename = "sendToKindle")]
         send_to_kindle: Option<SendToKindle>,
@@ -104,6 +146,23 @@ pub enum Event {
     Failed {
         id: BookId,
         error: Error,
+    },
+    /// Parte dos dados guardados estava estragada e não voltou.
+    SavedDataDamaged,
+    /// A mudança na Fila vale agora, mas não vai sobreviver ao fechamento.
+    NotSaved {
+        error: Error,
+    },
+    /// O arquivo do Livro já existe. A conversão espera um
+    /// [`Command::ResolveConflict`], que pode ser enviado de dentro de quem
+    /// recebe este evento. Sem resposta, ela não continua.
+    Conflict {
+        id: BookId,
+        book: PathBuf,
+    },
+    /// O usuário pulou este Livro; ele continua na Fila.
+    Skipped {
+        id: BookId,
     },
     Profiles {
         profiles: Vec<Profile>,
@@ -115,15 +174,17 @@ pub enum Event {
     },
     Settings {
         settings: Settings,
+        /// A pasta onde os Livros são gravados: a escolhida ou a padrão.
+        folder: PathBuf,
     },
-    /// A escolha vale agora, mas não ficou guardada.
+    /// A escolha do Formato vale agora, mas não ficou guardada.
     SettingsNotSaved {
         error: Error,
     },
 }
 
 /// Se a página do Send to Kindle aceita o EPUB gerado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SendToKindle {
     Accepted,
@@ -149,28 +210,46 @@ fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
     })
 }
 
+/// A pergunta em aberto sobre um arquivo que já existe.
+#[derive(Default)]
+struct Question {
+    id: Option<BookId>,
+    answer: Option<(Choice, bool)>,
+}
+
 /// Os comandos podem chegar de várias threads: a Fila aceita mudanças enquanto
 /// converte.
 pub struct Core {
     folders: Folders,
     queue: Mutex<queue::Queue>,
+    damaged: bool,
+    question: Mutex<Question>,
+    answered: Condvar,
     saving: Mutex<()>,
 }
 
-/// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
+/// Libera a Fila se a conversão for interrompida por um pânico.
 struct Run<'a>(&'a Core);
 
 impl Drop for Run<'_> {
     fn drop(&mut self) {
-        self.0.queue().running = false;
+        // No fim normal, `Queue::next` já a liberou, e outra conversão pode
+        // ter começado desde então.
+        if std::thread::panicking() {
+            self.0.queue().abort();
+        }
     }
 }
 
 impl Core {
     pub fn new(folders: Folders) -> Self {
+        let (entries, damaged) = store::load(&folders.data);
         Self {
             folders,
-            queue: Mutex::default(),
+            queue: Mutex::new(queue::Queue::restored(entries)),
+            damaged,
+            question: Mutex::default(),
+            answered: Condvar::new(),
             saving: Mutex::default(),
         }
     }
@@ -178,29 +257,69 @@ impl Core {
     /// Executa um comando. A falha de um Livro chega como [`Event::Failed`].
     pub fn execute(&self, command: Command, mut on_event: impl FnMut(Event)) {
         match command {
+            Command::Restore => self.restore(&mut on_event),
             Command::Add { mut sources } => {
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
                 for source in Source::group(sources) {
-                    let id = self.queue().add(&source);
+                    let (entry, saved) = self.change(|queue| queue.add(&source));
                     on_event(Event::Added {
-                        id,
-                        title: source.title(),
-                        source: source.path().to_path_buf(),
+                        id: entry.id,
+                        source: entry.source.path().to_path_buf(),
+                        title: entry.title,
                     });
+                    report(saved, &mut on_event);
                 }
             }
             Command::Remove { id } => {
-                let removed = self.queue().remove(id);
+                let (removed, saved) = self.change(|queue| queue.remove(id));
                 if removed {
                     on_event(Event::Removed { id });
                 }
+                report(saved, &mut on_event);
             }
-            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
-            Command::LoadSettings => on_event(Event::Settings {
-                settings: settings::load(&self.folders.data),
-            }),
+            Command::ClearDone => {
+                let (ids, saved) = self.change(queue::Queue::clear_done);
+                for id in ids {
+                    on_event(Event::Removed { id });
+                }
+                report(saved, &mut on_event);
+            }
+            Command::Locate { id, sources } => {
+                let Some(source) = Source::group(sources).into_iter().next() else {
+                    return;
+                };
+                let (located, saved) = self.change(|queue| queue.locate(id, &source));
+                match located {
+                    Some(queue::Located::Moved(entry)) => on_event(Event::Located {
+                        id,
+                        source: entry.source.path().to_path_buf(),
+                        title: entry.title,
+                    }),
+                    Some(queue::Located::Duplicate) => on_event(Event::Removed { id }),
+                    None => {}
+                }
+                report(saved, &mut on_event);
+            }
+            Command::ConvertQueue { format } => {
+                let ours = self.queue().run_pending(format);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::ConvertAnyway { id, format } => {
+                if !self.queue().is_pending(id) {
+                    return;
+                }
+                // Antes de entrar na conversão, para não chegar depois do início.
+                on_event(Event::Waiting { id });
+                let ours = self.queue().run_anyway(id, format);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::LoadSettings => on_event(self.settings(settings::load(&self.folders.data))),
             Command::SetFormat { format } => on_event(self.set_format(format)),
             Command::SetReadingDirection { direction } => {
                 on_event(self.choose(|settings| settings.reading_direction = direction));
@@ -208,12 +327,78 @@ impl Core {
             Command::SetDoublePages { double_pages } => {
                 on_event(self.choose(|settings| settings.double_pages = double_pages));
             }
+            Command::SetDestination { folder } => match self.set_destination(folder) {
+                Ok(settings) => on_event(self.settings(settings)),
+                Err(error) => on_event(Event::Rejected { error }),
+            },
+            Command::ResolveConflict {
+                id,
+                choice,
+                apply_to_all,
+            } => {
+                let mut question = self.question();
+                // Uma resposta atrasada, de outra pergunta, não vale.
+                if question.id == Some(id) {
+                    question.answer = Some((choice, apply_to_all));
+                    self.answered.notify_all();
+                }
+            }
             Command::ListProfiles => on_event(self.profiles()),
             Command::SelectProfile { id } => on_event(match self.select_profile(id) {
                 Ok(()) => self.profiles(),
                 Err(error) => Event::Rejected { error },
             }),
         }
+    }
+
+    fn restore(&self, on_event: &mut dyn FnMut(Event)) {
+        let entries = {
+            let queue = self.queue();
+            // Durante uma conversão, o que está no disco não é sobra.
+            if !queue.is_running() {
+                // A pasta escolhida também pode ter ficado com uma sobra.
+                book::remove_leftovers(
+                    &self.folders.work,
+                    &[&self.folders.books, &self.destination().dir],
+                );
+            }
+            queue.entries().to_vec()
+        };
+        if self.damaged {
+            on_event(Event::SavedDataDamaged);
+        }
+        for entry in entries {
+            let id = entry.id;
+            // A Fonte pode ter sumido, ou voltado, desde a última sessão.
+            let error = match entry.error {
+                _ if entry.book.is_none() && !entry.source.exists() => Some(Error::SourceNotFound),
+                Some(Error::SourceNotFound) => None,
+                error => error,
+            };
+            on_event(Event::Added {
+                id,
+                source: entry.source.path().to_path_buf(),
+                title: entry.title,
+            });
+            if let Some(book) = entry.book {
+                on_event(Event::Completed {
+                    id,
+                    book,
+                    missing: entry.missing,
+                    send_to_kindle: entry.send_to_kindle,
+                });
+            } else if let Some(error) = error {
+                on_event(Event::Failed { id, error });
+            }
+        }
+    }
+
+    /// Muda a Fila e grava, sem deixar outra mudança entrar no meio.
+    fn change<T>(&self, change: impl FnOnce(&mut queue::Queue) -> T) -> (T, Result<(), Error>) {
+        let mut queue = self.queue();
+        let result = change(&mut queue);
+        let saved = store::save(&self.folders.data, queue.entries());
+        (result, saved)
     }
 
     /// Grava uma mudança nas configurações e devolve como ficaram.
@@ -228,7 +413,7 @@ impl Core {
 
     fn set_format(&self, format: Format) -> Event {
         match self.update_settings(|settings| settings.format = format) {
-            (settings, Ok(())) => Event::Settings { settings },
+            (settings, Ok(())) => self.settings(settings),
             (_, Err(error)) => Event::SettingsNotSaved { error },
         }
     }
@@ -236,62 +421,91 @@ impl Core {
     /// Para as escolhas que a conversão lê do disco: sem gravar, não valem.
     fn choose(&self, change: impl FnOnce(&mut Settings)) -> Event {
         match self.update_settings(change) {
-            (settings, Ok(())) => Event::Settings { settings },
+            (settings, Ok(())) => self.settings(settings),
             (_, Err(error)) => Event::Rejected { error },
         }
     }
 
-    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
-        let pending = {
-            let mut queue = self.queue();
-            if queue.running {
-                return;
-            }
-            queue.running = true;
-            queue.pending()
-        };
+    /// Converte os Livros da conversão aberta na Fila, até acabarem.
+    fn run(&self, on_event: &mut dyn FnMut(Event)) {
         let _run = Run(self);
         // As mesmas escolhas para a Fila inteira.
         let settings = settings::load(&self.folders.data);
-        let options = book::Options {
-            profile: self.selected_profile(),
-            format,
-            direction: settings.reading_direction,
-            double_pages: settings.double_pages,
-        };
-        for id in pending {
-            let Some(source) = self.queue().start(id) else {
-                continue;
+        let profile = self.selected_profile();
+        // Lida uma vez: mudar a pasta no meio não divide a conversão.
+        let destination = self.destination();
+        let mut for_all = None;
+        loop {
+            let Some(next) = self.queue().next() else {
+                break;
             };
+            let id = next.id;
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, &options, on_event);
-            self.queue().finish(id, result.is_ok());
+            let options = book::Options {
+                profile,
+                format: next.format,
+                direction: settings.reading_direction,
+                double_pages: settings.double_pages,
+                skip_corrupt: next.skip_corrupt,
+            };
+            let result = self
+                .convert(&next, &options, &destination, &mut for_all, on_event)
+                .map(|made| {
+                    made.map(|book::Made { path, missing }| queue::Done {
+                        send_to_kindle: send_to_kindle(&path, next.format),
+                        book: path,
+                        missing,
+                    })
+                });
+            let ((), saved) = self.change(|queue| queue.finish(id, &result));
             on_event(match result {
-                Ok(book) => Event::Completed {
-                    id,
-                    send_to_kindle: send_to_kindle(&book, format),
+                Ok(Some(queue::Done {
                     book,
+                    missing,
+                    send_to_kindle,
+                })) => Event::Completed {
+                    id,
+                    book,
+                    missing,
+                    send_to_kindle,
                 },
+                Ok(None) => Event::Skipped { id },
                 Err(error) => Event::Failed { id, error },
             });
+            report(saved, on_event);
         }
     }
 
     fn convert(
         &self,
-        id: BookId,
-        source: &Source,
+        next: &queue::Next,
         options: &book::Options,
+        destination: &Destination,
+        for_all: &mut Option<Choice>,
         on_event: &mut dyn FnMut(Event),
-    ) -> Result<PathBuf, Error> {
+    ) -> Result<Option<book::Made>, Error> {
+        let id = next.id;
+        // O progresso e a pergunta usam o mesmo destino dos eventos.
+        let on_event = std::cell::RefCell::new(on_event);
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
         catch_unwind(AssertUnwindSafe(|| {
             book::make(
                 &self.folders,
                 &converter::KindlingMobi,
-                source,
+                destination,
+                &next.source,
                 options,
-                &mut |done, total| on_event(Event::Progress { id, done, total }),
+                &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
+                &mut |book| {
+                    for_all.unwrap_or_else(|| {
+                        let (choice, apply_to_all) =
+                            self.ask(id, book, &mut **on_event.borrow_mut());
+                        if apply_to_all {
+                            *for_all = Some(choice);
+                        }
+                        choice
+                    })
+                },
             )
         }))
         .unwrap_or_else(|panic| {
@@ -299,6 +513,61 @@ impl Core {
                 detail: converter::panic_message(&*panic),
             })
         })
+    }
+
+    /// Faz a pergunta e espera a resposta.
+    fn ask(&self, id: BookId, book: &Path, on_event: &mut dyn FnMut(Event)) -> (Choice, bool) {
+        *self.question() = Question {
+            id: Some(id),
+            answer: None,
+        };
+        // Sem a trava: a resposta pode vir de dentro deste aviso.
+        on_event(Event::Conflict {
+            id,
+            book: book.to_path_buf(),
+        });
+        let mut question = self
+            .answered
+            .wait_while(self.question(), |q| q.answer.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        question.id = None;
+        question.answer.take().unwrap_or((Choice::Skip, false))
+    }
+
+    fn destination(&self) -> Destination {
+        self.destination_for(settings::load(&self.folders.data).destination)
+    }
+
+    fn destination_for(&self, chosen: Option<PathBuf>) -> Destination {
+        match chosen {
+            Some(dir) => Destination { dir, create: false },
+            None => Destination {
+                dir: self.folders.books.clone(),
+                create: true,
+            },
+        }
+    }
+
+    fn settings(&self, settings: Settings) -> Event {
+        Event::Settings {
+            folder: self.destination_for(settings.destination.clone()).dir,
+            settings,
+        }
+    }
+
+    fn set_destination(&self, folder: Option<PathBuf>) -> Result<Settings, Error> {
+        if let Some(folder) = &folder {
+            destination::check(folder)?;
+        }
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        settings.destination = folder;
+        settings::save(&self.folders.data, &settings)?;
+        Ok(settings)
+    }
+
+    fn question(&self) -> MutexGuard<'_, Question> {
+        self.question.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn queue(&self) -> MutexGuard<'_, queue::Queue> {
@@ -323,5 +592,11 @@ impl Core {
             return Err(Error::UnknownProfile { name: id });
         }
         self.update_settings(|settings| settings.profile = id).1
+    }
+}
+
+fn report(saved: Result<(), Error>, on_event: &mut dyn FnMut(Event)) {
+    if let Err(error) = saved {
+        on_event(Event::NotSaved { error });
     }
 }

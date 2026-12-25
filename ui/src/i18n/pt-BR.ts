@@ -46,17 +46,52 @@ export const texts = {
     converting: "Convertendo…",
     done: "Livro pronto",
     failed: "Não foi convertido",
+    skipped: "Pulado: o arquivo já existe",
   },
   remove: (title: string) => `Tirar “${title}” da Fila`,
+  clear: (title: string) => `Limpar “${title}” dos Concluídos (o arquivo fica)`,
+  done: (count: number) => `Concluídos (${count})`,
+  clearAll: "Limpar tudo",
+  showBook: "Abrir pasta",
+  sourceMissing: "Fonte não encontrada",
+  locateFile: "Localizar arquivo",
+  locateFolder: "Localizar pasta",
+  removeMissing: "Remover",
+  locateTitle: (title: string) => `Onde está “${title}” agora?`,
+  closeTitle: "Fechar o Tankō?",
+  closeQuestion:
+    "Há uma conversão em andamento. Se fechar agora, o Livro volta para a Fila e terá de ser convertido de novo.",
+  closeConfirm: "Fechar",
+  closeCancel: "Continuar convertendo",
+  notSaved: "Não consegui salvar a Fila. Ela pode voltar diferente quando o Tankō for reaberto.",
+  damaged: "Parte da Fila salva estava danificada e não voltou. Nenhum arquivo foi apagado.",
+  showFailed: "Não achei o Livro. Ele pode ter sido movido ou apagado.",
   progressLabel: (title: string) => `Progresso de “${title}”`,
-  summary: (done: number, failed: number) =>
+  incomplete: (count: number) =>
+    count === 1
+      ? "Livro pronto, com Páginas faltando: 1 imagem ficou de fora"
+      : `Livro pronto, com Páginas faltando: ${count} imagens ficaram de fora`,
+  images: "Imagens com defeito",
+  convertAnyway: "Converter mesmo assim",
+  summary: (done: number, failed: number, skipped: number) =>
     [
       done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),
       failed > 0 && `${failed} com falha`,
+      skipped > 0 && (skipped === 1 ? "1 pulado" : `${skipped} pulados`),
     ]
       .filter(Boolean)
       .join(", ") + ".",
-  destination: "Os Livros vão para a pasta Tankō, em Documentos.",
+  destination: "Os Livros vão para",
+  changeFolder: "Mudar pasta",
+  defaultFolder: "Usar a padrão",
+  destinationDialogTitle: "Escolher a pasta dos Livros",
+  conflict: {
+    title: "Já existe um arquivo com este nome",
+    applyToAll: "Aplicar a todos os próximos",
+    replace: "Substituir",
+    skip: "Pular",
+    keepBoth: "Manter os dois",
+  },
   profile: "Perfil",
   untested: "não testado",
   untestedHint: "Este Perfil ainda não foi conferido no aparelho.",
@@ -73,8 +108,17 @@ export const texts = {
       "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
     unsupportedImage: (name: string) =>
       `A imagem “${name}” é de um tipo não aceito. Converta para JPEG, PNG ou WebP.`,
-    corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
-    write: () => "Não consegui gravar o Livro. Confira o espaço em disco e a pasta Documentos.",
+    corruptImages: (count: number) =>
+      count === 1
+        ? "1 imagem está corrompida. Nenhum Livro foi gerado."
+        : `${count} imagens estão corrompidas. Nenhum Livro foi gerado.`,
+    noReadableImages: () => "Nenhuma imagem pôde ser lida. Nenhum Livro foi gerado.",
+    folderNotFound: (folder: string) =>
+      `A pasta “${folder}” não existe. Conecte o disco ou escolha outra em “Mudar pasta”.`,
+    folderDenied: (folder: string) =>
+      `Sem permissão para gravar em “${folder}”. Feche o arquivo, se estiver aberto, ou escolha outra pasta.`,
+    diskFull: () => "O disco está cheio. Libere espaço e tente de novo.",
+    write: () => "Não consegui gravar o arquivo.",
     converter: () => "O conversor falhou ao gerar o Livro.",
     unknownProfile: () => "Este Perfil não existe mais. Escolha outro.",
     unexpected: () => "Algo deu errado na conversão.",

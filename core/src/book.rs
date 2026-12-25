@@ -11,13 +11,27 @@ use std::{
 };
 
 use crate::{
-    DoublePages, Error, Folders, Format, ReadingDirection,
+    Choice, DoublePages, Error, Folders, Format, ReadingDirection,
     converter::Converter,
+    destination::{self, Destination},
     epub::EpubWriter,
     page,
     profile::{self, Profile},
     source::{Pages, Source},
 };
+
+/// Apaga o que uma conversão interrompida deixou pelo caminho: a área de
+/// trabalho e as cópias pela metade nas pastas de destino.
+pub fn remove_leftovers(work: &Path, destinations: &[&Path]) {
+    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("job-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    for dir in destinations {
+        destination::remove_temporaries(dir);
+    }
+}
 
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
 struct WorkDir(PathBuf);
@@ -41,54 +55,54 @@ impl Drop for WorkDir {
     }
 }
 
-/// Primeiro nome livre: "Título.mobi", "Título (2).mobi"... Nada é sobrescrito;
-/// a escolha do usuário em caso de conflito é da issue #15.
-fn free_path(dir: &Path, title: &str, extension: &str) -> PathBuf {
-    let mut path = dir.join(format!("{title}.{extension}"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{title} ({n}).{extension}"));
-        n += 1;
-    }
-    path
+/// Um Livro gravado.
+pub struct Made {
+    pub path: PathBuf,
+    /// Imagens que ficaram de fora, em ordem de leitura.
+    pub missing: Vec<String>,
 }
 
-/// Grava como temporário na própria pasta de destino e renomeia só no fim.
-fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<PathBuf, Error> {
-    fs::create_dir_all(dir).map_err(Error::write)?;
-    let partial = dir.join(format!("{title}.{extension}.tmp"));
-    let path = free_path(dir, title, extension);
-    let result = fs::copy(built, &partial).and_then(|_| fs::rename(&partial, &path));
-    if let Err(error) = result {
-        let _ = fs::remove_file(&partial);
-        return Err(Error::write(error));
-    }
-    Ok(path)
-}
-
-/// As escolhas que valem para o Livro inteiro.
+/// As escolhas para um Livro.
 pub struct Options {
     pub profile: &'static Profile,
     pub format: Format,
     pub direction: ReadingDirection,
     pub double_pages: DoublePages,
+    /// O Livro sai sem as imagens que não puderam ser lidas; sem isto,
+    /// qualquer uma delas impede o Livro.
+    pub skip_corrupt: bool,
 }
 
+/// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
+    destination: &Destination,
     source: &Source,
     options: &Options,
     on_progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, Error> {
+    ask: &mut dyn FnMut(&Path) -> Choice,
+) -> Result<Option<Made>, Error> {
     let &Options {
         profile,
         format,
         direction,
         double_pages,
+        skip_corrupt,
     } = options;
     let mut pages = Pages::open(source)?;
     let title = source.title();
+
+    // Pergunta antes de converter, para "pular" não custar a conversão.
+    destination.prepare()?;
+    let name = destination::file_name(&title);
+    let target = destination
+        .dir
+        .join(format!("{name}.{}", format.extension()));
+    let choice = target.exists().then(|| ask(&target));
+    if choice == Some(Choice::Skip) {
+        return Ok(None);
+    }
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -104,25 +118,42 @@ pub fn make(
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     direction.code().hash(&mut hash);
+    // Segue até o fim para o usuário saber de todas as imagens de uma vez.
+    let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
-        if let Some(chapter) = pages.chapter(page)
-            && chapters.insert(chapter.clone())
+        match pages
+            .read(page)
+            .and_then(|(name, data)| page::render(&name, data, profile, direction, double_pages))
         {
-            chapter.hash(&mut hash);
-            epub.chapter(&chapter);
-        }
-        let (name, data) = pages.read(page)?;
-        for page::Page {
-            jpeg,
-            width,
-            height,
-        } in page::render(&name, data, profile, direction, double_pages)?
-        {
-            jpeg.hash(&mut hash);
-            epub.page(&jpeg, width, height)?;
+            Ok(views) => {
+                // Só aqui, para o Capítulo apontar para uma Página que existe.
+                if let Some(chapter) = pages.chapter(page)
+                    && chapters.insert(chapter.clone())
+                {
+                    chapter.hash(&mut hash);
+                    epub.chapter(&chapter);
+                }
+                for page::Page {
+                    jpeg,
+                    width,
+                    height,
+                } in views
+                {
+                    jpeg.hash(&mut hash);
+                    epub.page(&jpeg, width, height)?;
+                }
+            }
+            Err(Error::CorruptImages { names }) => missing.extend(names),
+            Err(error) => return Err(error),
         }
         on_progress(page + 1, total);
+    }
+    if missing.len() == pages.len() {
+        return Err(Error::NoReadableImages { names: missing });
+    }
+    if !skip_corrupt && !missing.is_empty() {
+        return Err(Error::CorruptImages { names: missing });
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
@@ -134,7 +165,9 @@ pub fn make(
         converter.convert(&epub_path, &built, format == Format::Azw3)?;
         built
     };
-    let path = publish(&built, &folders.books, &title, format.extension())?;
-    on_progress(total, total);
-    Ok(path)
+    let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
+    if path.is_some() {
+        on_progress(total, total);
+    }
+    Ok(path.map(|path| Made { path, missing }))
 }

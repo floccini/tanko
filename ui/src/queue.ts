@@ -1,15 +1,15 @@
 /** A Fila como a tela a vê: montada só com os eventos do núcleo. */
-import type { CoreError, CoreEvent } from "./core";
+import type { BookEvent, CoreError, SendToKindle } from "./core";
 
 export type BookState =
   | { step: "waiting" }
   | { step: "converting"; done: number; total: number | null }
-  | { step: "done"; book: string }
+  | { step: "done"; book: string; sendToKindle: SendToKindle }
   | { step: "failed"; error: CoreError };
 
 export type QueuedBook = { id: number; source: string; title: string; state: BookState };
 
-export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[] {
+export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[] {
   const update = (state: BookState) =>
     books.map((book) => (book.id === event.id ? { ...book, state } : book));
 
@@ -26,7 +26,7 @@ export function queueReducer(books: QueuedBook[], event: CoreEvent): QueuedBook[
     case "progress":
       return update({ step: "converting", done: event.done, total: event.total });
     case "completed":
-      return update({ step: "done", book: event.book });
+      return update({ step: "done", book: event.book, sendToKindle: event.sendToKindle });
     case "failed":
       return update({ step: "failed", error: event.error });
   }

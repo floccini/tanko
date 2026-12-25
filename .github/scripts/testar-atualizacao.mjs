@@ -148,6 +148,15 @@ function running() {
   }
 }
 
+// Pelo identificador, achado pela classe: o título tem acento e o wmctrl nem
+// sempre o casa.
+function closeWindow() {
+  const list = execFileSync("wmctrl", ["-l", "-x"], { encoding: "utf8" });
+  const window = list.split("\n").find((line) => /tanko/i.test(line));
+  if (!window) throw new Error(`não achei a janela do app entre:\n${list || "(nenhuma)"}`);
+  execFileSync("wmctrl", ["-i", "-c", window.split(/\s+/)[0]]);
+}
+
 /** Abre o app, espera e pede para a janela fechar, como o usuário faria. */
 async function openAndClose(wait) {
   const program = windows
@@ -160,7 +169,7 @@ async function openAndClose(wait) {
   check(running(), "o app continua aberto");
   if (windows) powershell("(Get-Process tanko).CloseMainWindow() | Out-Null");
   else if (mac) execFileSync("osascript", ["-e", 'tell application id "io.github.floccini.tanko" to quit']);
-  else execFileSync("wmctrl", ["-c", "Tank"]);
+  else closeWindow();
   await until(() => !running(), 30, "o app fechar");
 }
 

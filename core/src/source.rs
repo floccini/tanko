@@ -40,6 +40,10 @@ pub struct Part {
     pub edited: bool,
     #[serde(default)]
     pub cover: Option<String>,
+    #[serde(default)]
+    pub own_cover: Option<String>,
+    #[serde(default)]
+    pub web_cover: Option<String>,
 }
 
 impl Source {

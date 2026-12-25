@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 use support::{
     Book, Sandbox, add, convert_queue, jpeg, read_azw3, read_epub, read_mobi, run, without_density,
 };
-use tanko_core::{BookId, Command, Core, Details, Error, Event, Format, Info};
+use tanko_core::{BookId, Command, Core, CoverChoice, Details, Error, Event, Format, Info};
 
 type Read = fn(&Path) -> Book;
 
@@ -399,7 +399,9 @@ fn a_chosen_cover_follows_its_image() {
         &core,
         Command::SetCover {
             id: 1,
-            image: Some("2.jpg".into()),
+            cover: CoverChoice::Page {
+                image: "2.jpg".into(),
+            },
         },
     );
     let (id, _, info) = join(&core, &[1, 2]);

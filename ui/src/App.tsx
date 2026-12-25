@@ -17,6 +17,7 @@ import {
   type Choice,
   type CoreCommand,
   type CoreEvent,
+  type CoverChoice,
   type Details,
   type Format,
 } from "./core";
@@ -241,14 +242,15 @@ export function App() {
     id: number,
     details: Details | null,
     order: number[] | null,
-    cover: { image: string | null } | null,
+    cover: CoverChoice | null,
   ) {
     setEditing(null);
     // Converter espera a correção ser gravada.
     setSaving(true);
-    if (details) await send({ type: "edit", id, details });
     if (order) await send({ type: "reorder", id, parts: order });
-    if (cover) await send({ type: "setCover", id, image: cover.image });
+    if (cover) await send({ type: "setCover", id, cover });
+    // Por último: outra série ou volume faz o núcleo procurar outra capa.
+    if (details) await send({ type: "edit", id, details });
     setSaving(false);
   }
 

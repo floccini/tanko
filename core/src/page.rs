@@ -123,6 +123,8 @@ pub enum Shows {
     Pages(DoublePages),
     /// Uma só, de Capa: da Página dupla, a metade da frente.
     Cover,
+    /// A Capa que não vem da Fonte: só é redimensionada.
+    External,
 }
 
 pub fn render(
@@ -169,12 +171,21 @@ pub fn render(
     };
 
     let mut image = prepare(image, orientation, profile.color);
+    if shows == Shows::External {
+        let (width, height) = fit((image.width(), image.height()), screen);
+        let resized = image.resize_exact(width, height, FilterType::Lanczos3);
+        return Ok(vec![Page {
+            jpeg: encode(&resized).ok_or_else(corrupt)?,
+            width,
+            height,
+        }]);
+    }
     if let Some(levels) = levels {
         levels.apply(&mut image);
     }
     let views = match shows {
         Shows::Pages(double_pages) => views(image, direction, double_pages),
-        Shows::Cover => vec![front(image, direction)],
+        Shows::Cover | Shows::External => vec![front(image, direction)],
     };
     views
         .into_iter()
@@ -208,8 +219,13 @@ fn front(image: DynamicImage, direction: ReadingDirection) -> DynamicImage {
     }
 }
 
-/// A miniatura de uma imagem como ela ficaria de Capa.
-pub fn thumbnail(name: &str, data: &[u8], direction: ReadingDirection) -> Result<Vec<u8>, Error> {
+/// A miniatura de uma imagem como ela ficaria de Capa. Sem `direction`, a
+/// imagem não vem da Fonte e aparece inteira.
+pub fn thumbnail(
+    name: &str,
+    data: &[u8],
+    direction: Option<ReadingDirection>,
+) -> Result<Vec<u8>, Error> {
     let corrupt = || Error::corrupt(name);
     let Decoded {
         mut image,
@@ -217,7 +233,11 @@ pub fn thumbnail(name: &str, data: &[u8], direction: ReadingDirection) -> Result
         ..
     } = decode(data).ok_or_else(corrupt)?;
     image.apply_orientation(orientation);
-    let image = front(image, direction).thumbnail(THUMBNAIL.0, THUMBNAIL.1);
+    let image = match direction {
+        Some(direction) => front(image, direction),
+        None => image,
+    };
+    let image = image.thumbnail(THUMBNAIL.0, THUMBNAIL.1);
     encode(&flatten(image)).ok_or_else(corrupt)
 }
 

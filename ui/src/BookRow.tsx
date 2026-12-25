@@ -128,8 +128,8 @@ export function BookRow({
       <Cover
         key={book.source}
         id={book.id}
-        image={null}
-        version={`${book.cover} ${book.parts.map((part) => part.id).join()} ${version}`}
+        choice={null}
+        version={`${book.cover} ${book.ownCover} ${book.webCover} ${book.parts.map((part) => part.id).join()} ${version}`}
         className="h-16 w-12"
       />
       <div className="min-w-0 flex-1">

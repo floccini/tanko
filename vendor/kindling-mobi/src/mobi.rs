@@ -7,7 +7,8 @@
 /// - INDX records with dictionary index (dictionaries only)
 /// - FLIS, FCIS, EOF records
 use std::collections::HashSet;
-use std::path::Path;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -982,12 +983,13 @@ fn build_book_mobi(
 
     // Build the href-to-recindex mapping and load image data
     // Image recindex is 1-based (first image = "00001")
-    let mut image_records: Vec<Vec<u8>> = Vec::new();
+    // Tankō: the images stay on disk until the file is written (see `Record`).
+    let mut image_records: Vec<Record> = Vec::new();
     // Full-resolution originals for the images whose LD record had to be
     // re-encoded to fit `LD_IMAGE_MAX_BYTES`, keyed by LD record index. Only
     // these get a real CRES slot in the HD container; every other slot is a
     // placeholder, because shipping the same bytes twice is pure file bloat.
-    let mut hd_originals: std::collections::HashMap<usize, Vec<u8>> =
+    let mut hd_originals: std::collections::HashMap<usize, HdOriginal> =
         std::collections::HashMap::new();
     let mut href_to_recindex: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
@@ -1002,12 +1004,14 @@ fn build_book_mobi(
         let image_path = opf.base_dir.join(href);
 
         // Try reading the file directly, then with percent-decoded path
-        let data = std::fs::read(&image_path).or_else(|_| {
-            let decoded = percent_decode(href);
-            std::fs::read(opf.base_dir.join(&decoded))
-        });
+        let data = std::fs::read(&image_path)
+            .map(|data| (image_path.clone(), data))
+            .or_else(|_| {
+                let path = opf.base_dir.join(percent_decode(href));
+                std::fs::read(&path).map(|data| (path, data))
+            });
 
-        if let Ok(mut data) = data {
+        if let Ok((source_path, mut data)) = data {
             // Give the image the JFIF header the firmware expects: DPI units
             // rather than bare aspect ratio, which is what a cover needs to
             // appear on the lock screen. Runs before the cap check below, so
@@ -1026,15 +1030,15 @@ fn build_book_mobi(
                     if fit.scaled_to.is_some() {
                         scaled_count += 1;
                     }
-                    hd_originals.insert(idx, data);
-                    image_records.push(fit.data);
+                    hd_originals.insert(idx, HdOriginal::new(source_path, &data));
+                    image_records.push(Record::spool(&opf.base_dir, idx, &fit.data)?);
                     shrunk_count += 1;
                 }
                 None => {
                     if data.len() > LD_IMAGE_MAX_BYTES {
                         oversize_kept.push(href.clone());
                     }
-                    image_records.push(data);
+                    image_records.push(Record::spool(&opf.base_dir, idx, &data)?);
                 }
             }
 
@@ -1051,7 +1055,7 @@ fn build_book_mobi(
             );
             // Still push an empty record to keep recindex alignment
             href_to_recindex.insert(href.clone(), recindex);
-            image_records.push(Vec::new());
+            image_records.push(Vec::new().into());
         }
         on_image(idx + 1, image_items.len());
     }
@@ -1102,17 +1106,19 @@ fn build_book_mobi(
             let cov_idx = cov as usize;
             // Downscale from the full-resolution original when the LD record
             // was re-encoded, so the tile is not a copy of a copy.
-            let cover_bytes = hd_originals
-                .get(&cov_idx)
-                .or_else(|| image_records.get(cov_idx))
-                .cloned()
-                .unwrap_or_default();
+            let cover_bytes = match hd_originals.get(&cov_idx) {
+                Some(original) => original.read()?,
+                None => match image_records.get(cov_idx) {
+                    Some(record) => record.read()?.into_owned(),
+                    None => Vec::new(),
+                },
+            };
             if cover_bytes.is_empty() {
                 None
             } else if let Some(thumb) = build_thumbnail_record(&cover_bytes) {
                 let thumb_idx = image_records.len();
                 let thumb_len = thumb.len();
-                image_records.push(thumb);
+                image_records.push(thumb.into());
                 let _ = total_image_bytes; // informational total already logged
                 eprintln!(
                     "Generated {} byte library thumbnail (recindex {}, EXTH 202={})",
@@ -1469,29 +1475,29 @@ fn build_book_mobi(
         let null_pad_rec = vec![0x00u8, 0x00u8]; // 2-byte NULL pad (matches KCC)
 
         // Assemble KF8-only records
-        let mut all_records: Vec<Vec<u8>> = Vec::new();
-        all_records.push(kf8_record0);
-        all_records.extend(kf8_section.text_records);
-        all_records.push(null_pad_rec);
-        all_records.extend(image_records);
-        all_records.extend(font_records);
-        all_records.extend(kf8_section.fragment_indx);
-        all_records.extend(kf8_section.cncx_records);
-        all_records.extend(kf8_section.skeleton_indx);
-        all_records.extend(kf8_section.ncx_indx);
-        all_records.extend(kf8_section.ncx_cncx_records);
-        all_records.push(kf8_section.fdst);
+        let mut all_records: Vec<Record> = Vec::new();
+        all_records.push(kf8_record0.into());
+        all_records.extend(kf8_section.text_records.into_iter().map(Record::from));
+        all_records.push(null_pad_rec.into());
+        all_records.append(&mut image_records);
+        all_records.extend(font_records.into_iter().map(Record::from));
+        all_records.extend(kf8_section.fragment_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.cncx_records.into_iter().map(Record::from));
+        all_records.extend(kf8_section.skeleton_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.ncx_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.ncx_cncx_records.into_iter().map(Record::from));
+        all_records.push(kf8_section.fdst.into());
         // Order must match kindlegen: FLIS, FCIS, DATP (not DATP first)
-        all_records.push(kf8_flis_rec);
-        all_records.push(kf8_fcis_rec);
-        all_records.push(kf8_section.datp);
+        all_records.push(kf8_flis_rec.into());
+        all_records.push(kf8_fcis_rec.into());
+        all_records.push(kf8_section.datp.into());
         if let Some(srcs) = srcs_record {
-            all_records.push(srcs);
+            all_records.push(srcs.into());
         }
         if let Some(cmet) = cmet_record {
-            all_records.push(cmet);
+            all_records.push(cmet.into());
         }
-        all_records.push(eof);
+        all_records.push(eof.into());
 
         if let Some(hd) = hd_container {
             all_records.extend(hd.into_records());
@@ -1504,9 +1510,8 @@ fn build_book_mobi(
         };
         eprintln!("KF8-only: {} total records{}", all_records.len(), hd_str,);
 
-        let palmdb = build_palmdb(title, &all_records)?;
-        std::fs::write(output_path, &palmdb)?;
-        eprintln!("Wrote {} ({} bytes)", output_path.display(), palmdb.len());
+        let written = write_palmdb(output_path, title, &all_records)?;
+        eprintln!("Wrote {} ({} bytes)", output_path.display(), written);
     } else {
         // --- Dual KF7+KF8 format ---
 
@@ -1691,40 +1696,40 @@ fn build_book_mobi(
         let null_pad_rec = vec![0x00u8, 0x00u8]; // 2-byte NULL pad (matches KCC)
 
         // Assemble all records
-        let mut all_records: Vec<Vec<u8>> = Vec::new();
+        let mut all_records: Vec<Record> = Vec::new();
 
         // KF7 section
-        all_records.push(kf7_record0);
-        all_records.extend(text_records);
-        all_records.extend(image_records);
-        all_records.extend(font_records);
-        all_records.push(kf7_flis_rec);
-        all_records.push(kf7_fcis_rec);
+        all_records.push(kf7_record0.into());
+        all_records.extend(text_records.into_iter().map(Record::from));
+        all_records.append(&mut image_records);
+        all_records.extend(font_records.into_iter().map(Record::from));
+        all_records.push(kf7_flis_rec.into());
+        all_records.push(kf7_fcis_rec.into());
         if let Some(srcs) = srcs_record {
-            all_records.push(srcs);
+            all_records.push(srcs.into());
         }
         if let Some(cmet) = cmet_record {
-            all_records.push(cmet);
+            all_records.push(cmet.into());
         }
 
         // Boundary
-        all_records.push(boundary_rec);
+        all_records.push(boundary_rec.into());
 
         // KF8 section
-        all_records.push(kf8_record0);
-        all_records.extend(kf8_section.text_records);
-        all_records.push(null_pad_rec);
-        all_records.extend(kf8_section.fragment_indx);
-        all_records.extend(kf8_section.cncx_records);
-        all_records.extend(kf8_section.skeleton_indx);
-        all_records.extend(kf8_section.ncx_indx);
-        all_records.extend(kf8_section.ncx_cncx_records);
-        all_records.push(kf8_section.fdst);
+        all_records.push(kf8_record0.into());
+        all_records.extend(kf8_section.text_records.into_iter().map(Record::from));
+        all_records.push(null_pad_rec.into());
+        all_records.extend(kf8_section.fragment_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.cncx_records.into_iter().map(Record::from));
+        all_records.extend(kf8_section.skeleton_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.ncx_indx.into_iter().map(Record::from));
+        all_records.extend(kf8_section.ncx_cncx_records.into_iter().map(Record::from));
+        all_records.push(kf8_section.fdst.into());
         // Order must match kindlegen: FLIS, FCIS, DATP (not DATP first)
-        all_records.push(kf8_flis_rec);
-        all_records.push(kf8_fcis_rec);
-        all_records.push(kf8_section.datp);
-        all_records.push(eof);
+        all_records.push(kf8_flis_rec.into());
+        all_records.push(kf8_fcis_rec.into());
+        all_records.push(kf8_section.datp.into());
+        all_records.push(eof.into());
 
         // HD image container
         if let Some(hd) = hd_container {
@@ -1744,9 +1749,8 @@ fn build_book_mobi(
             hd_str,
         );
 
-        let palmdb = build_palmdb(title, &all_records)?;
-        std::fs::write(output_path, &palmdb)?;
-        eprintln!("Wrote {} ({} bytes)", output_path.display(), palmdb.len());
+        let written = write_palmdb(output_path, title, &all_records)?;
+        eprintln!("Wrote {} ({} bytes)", output_path.display(), written);
     }
 
     Ok(())
@@ -1767,7 +1771,7 @@ struct HdContainer {
     /// The CONT header record
     cont_record: Vec<u8>,
     /// CRES records (actual HD images) or placeholder records (0xA0A0A0A0)
-    cres_records: Vec<Vec<u8>>,
+    cres_records: Vec<Record>,
     /// kindle:embed list record (pipe-delimited kindle:embed URLs for HD images)
     kindle_embed_list: Vec<u8>,
     /// Maximum image width across all HD images
@@ -1795,14 +1799,14 @@ impl HdContainer {
     }
 
     /// Convert into a flat list of PalmDB records in order.
-    fn into_records(self) -> Vec<Vec<u8>> {
+    fn into_records(self) -> Vec<Record> {
         let mut records = Vec::with_capacity(self.total_record_count());
-        records.push(b"BOUNDARY".to_vec());
-        records.push(self.cont_record);
+        records.push(Record::from(b"BOUNDARY".to_vec()));
+        records.push(self.cont_record.into());
         records.extend(self.cres_records);
-        records.push(self.kindle_embed_list);
-        records.push(b"CONTBOUNDARY".to_vec());
-        records.push(vec![0xE9, 0x8E, 0x0D, 0x0A]); // EOF
+        records.push(self.kindle_embed_list.into());
+        records.push(b"CONTBOUNDARY".to_vec().into());
+        records.push(vec![0xE9, 0x8E, 0x0D, 0x0A].into()); // EOF
         records
     }
 }
@@ -1822,8 +1826,8 @@ impl HdContainer {
 /// appears in `hd_originals`, so it lands on the placeholder path.
 fn build_hd_container(
     opf: &OPFData,
-    image_records: &[Vec<u8>],
-    hd_originals: &std::collections::HashMap<usize, Vec<u8>>,
+    image_records: &[Record],
+    hd_originals: &std::collections::HashMap<usize, HdOriginal>,
 ) -> HdContainer {
     let title = if opf.title.is_empty() {
         "Book"
@@ -1832,55 +1836,36 @@ fn build_hd_container(
     };
     let num_images = image_records.len();
 
-    let mut cres_records: Vec<Vec<u8>> = Vec::new();
+    let mut cres_records: Vec<Record> = Vec::new();
     let mut hd_image_count: u32 = 0;
     let mut max_width: u32 = 0;
     let mut max_height: u32 = 0;
     let mut kindle_embed_parts: Vec<String> = Vec::new();
 
     for idx in 0..num_images {
-        let Some(img_data) = hd_originals.get(&idx) else {
-            // Nothing better than the LD record exists - use placeholder
-            cres_records.push(vec![0xA0, 0xA0, 0xA0, 0xA0]);
+        // Nothing better than the LD record exists, or its dimensions could
+        // not be read (not JPEG/PNG): use a placeholder.
+        let original = hd_originals.get(&idx);
+        let Some((original, (w, h))) = original.and_then(|o| Some((o, o.dims?))) else {
+            cres_records.push(vec![0xA0, 0xA0, 0xA0, 0xA0].into());
             continue;
         };
-        if img_data.is_empty() {
-            cres_records.push(vec![0xA0, 0xA0, 0xA0, 0xA0]);
-            continue;
-        }
+        cres_records.push(Record::Cres {
+            path: original.path.clone(),
+            len: CRES_HEADER + original.len,
+        });
 
-        // Check image dimensions
-        let dims = get_image_dimensions(img_data);
+        hd_image_count += 1;
+        max_width = max_width.max(w);
+        max_height = max_height.max(h);
 
-        if let Some((w, h)) = dims {
-            // Include as HD image: CRES header (12 bytes) + image data
-            let mut cres = Vec::with_capacity(12 + img_data.len());
-            cres.extend_from_slice(b"CRES");
-            cres.extend_from_slice(&0u32.to_be_bytes()); // reserved
-            cres.extend_from_slice(&12u32.to_be_bytes()); // offset to image data
-            cres.extend_from_slice(img_data);
-            cres_records.push(cres);
-
-            hd_image_count += 1;
-            if w > max_width {
-                max_width = w;
-            }
-            if h > max_height {
-                max_height = h;
-            }
-
-            // Build kindle:embed reference for this HD image
-            // recindex is 1-based
-            let recindex = idx + 1;
-            let embed_ref = format!(
-                "kindle:embed:{}?mime=image/jpg",
-                encode_kindle_embed_base32(recindex)
-            );
-            kindle_embed_parts.push(embed_ref);
-        } else {
-            // Can't determine dimensions (not JPEG/PNG) - use placeholder
-            cres_records.push(vec![0xA0, 0xA0, 0xA0, 0xA0]);
-        }
+        // Build kindle:embed reference for this HD image
+        // recindex is 1-based
+        let recindex = idx + 1;
+        kindle_embed_parts.push(format!(
+            "kindle:embed:{}?mime=image/jpg",
+            encode_kindle_embed_base32(recindex)
+        ));
     }
 
     // Build the kindle:embed list record (pipe-delimited, trailing pipe)
@@ -7848,7 +7833,121 @@ const PALMDB_MAX_RECORDS: usize = 65535;
 /// through it, and the call comes before the file is written, so a book that
 /// crosses the limit leaves nothing on disk to mistake for a good build.
 fn build_palmdb(title: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let num_records = records.len();
+    let lengths: Vec<usize> = records.iter().map(Vec::len).collect();
+    let mut output = palmdb_head(title, &lengths)?;
+    output.reserve_exact(lengths.iter().sum());
+    for rec in records {
+        output.extend_from_slice(rec);
+    }
+    Ok(output)
+}
+
+/// Tankō: a PalmDB record of a book. Images are read back from disk one at a
+/// time while the file is written, so memory does not grow with the book.
+enum Record {
+    Bytes(Vec<u8>),
+    /// An LD image, already in its final bytes.
+    Spooled { path: PathBuf, len: usize },
+    /// An HD image: the CRES header and then the normalized original.
+    Cres { path: PathBuf, len: usize },
+}
+
+const CRES_HEADER: usize = 12;
+
+impl From<Vec<u8>> for Record {
+    fn from(bytes: Vec<u8>) -> Self {
+        Record::Bytes(bytes)
+    }
+}
+
+impl Record {
+    fn spool(dir: &Path, idx: usize, data: &[u8]) -> std::io::Result<Self> {
+        let path = dir.join(format!(".ld-{idx}"));
+        std::fs::write(&path, data)?;
+        Ok(Record::Spooled {
+            path,
+            len: data.len(),
+        })
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Record::Bytes(bytes) => bytes.len(),
+            Record::Spooled { len, .. } | Record::Cres { len, .. } => *len,
+        }
+    }
+
+    fn read(&self) -> std::io::Result<std::borrow::Cow<'_, [u8]>> {
+        Ok(match self {
+            Record::Bytes(bytes) => bytes.as_slice().into(),
+            Record::Spooled { path, .. } => std::fs::read(path)?.into(),
+            Record::Cres { path, .. } => {
+                let image = read_normalized(path)?;
+                let mut cres = Vec::with_capacity(CRES_HEADER + image.len());
+                cres.extend_from_slice(b"CRES");
+                cres.extend_from_slice(&0u32.to_be_bytes()); // reserved
+                cres.extend_from_slice(&(CRES_HEADER as u32).to_be_bytes()); // offset to image data
+                cres.extend_from_slice(&image);
+                cres.into()
+            }
+        })
+    }
+}
+
+/// A full-resolution original, left on disk.
+struct HdOriginal {
+    path: PathBuf,
+    /// Length after `normalize_jpeg_header`.
+    len: usize,
+    dims: Option<(u32, u32)>,
+}
+
+impl HdOriginal {
+    fn new(path: PathBuf, normalized: &[u8]) -> Self {
+        Self {
+            path,
+            len: normalized.len(),
+            dims: get_image_dimensions(normalized),
+        }
+    }
+
+    fn read(&self) -> std::io::Result<Vec<u8>> {
+        read_normalized(&self.path)
+    }
+}
+
+fn read_normalized(path: &Path) -> std::io::Result<Vec<u8>> {
+    let data = std::fs::read(path)?;
+    Ok(normalize_jpeg_header(&data).unwrap_or(data))
+}
+
+/// Writes the PalmDB record by record and returns its size.
+fn write_palmdb(
+    path: &Path,
+    title: &str,
+    records: &[Record],
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let lengths: Vec<usize> = records.iter().map(Record::len).collect();
+    let head = palmdb_head(title, &lengths)?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    out.write_all(&head)?;
+    let mut written = head.len() as u64;
+    for record in records {
+        let data = record.read()?;
+        // The offsets in the header were computed from these lengths.
+        if data.len() != record.len() {
+            return Err("an image changed while the book was being written".into());
+        }
+        out.write_all(&data)?;
+        written += data.len() as u64;
+    }
+    out.flush()?;
+    Ok(written)
+}
+
+/// Everything before the first record.
+fn palmdb_head(title: &str, lengths: &[usize]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let num_records = lengths.len();
     if num_records > PALMDB_MAX_RECORDS {
         return Err(format!(
             "{num_records} records exceeds the {PALMDB_MAX_RECORDS} a PalmDB header can \
@@ -7863,9 +7962,9 @@ fn build_palmdb(title: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, Box<dyn std
     // Calculate record offsets
     let mut offsets = Vec::with_capacity(num_records);
     let mut current_offset = header_size;
-    for rec in records {
+    for len in lengths {
         offsets.push(current_offset);
-        current_offset += rec.len();
+        current_offset += len;
     }
 
     // Derive PalmDB name from title. The PalmDB name field is 32 bytes, and
@@ -7938,19 +8037,9 @@ fn build_palmdb(title: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, Box<dyn std
     let gap = [0u8; 2];
 
     // Assemble
-    let total_size: usize = header.len()
-        + record_list.len()
-        + gap.len()
-        + records.iter().map(|r| r.len()).sum::<usize>();
-    let mut output = Vec::with_capacity(total_size);
-    output.extend_from_slice(&header);
-    output.extend_from_slice(&record_list);
-    output.extend_from_slice(&gap);
-    for rec in records {
-        output.extend_from_slice(rec);
-    }
-
-    Ok(output)
+    header.extend_from_slice(&record_list);
+    header.extend_from_slice(&gap);
+    Ok(header)
 }
 
 /// Convert a language code to a MOBI locale code.

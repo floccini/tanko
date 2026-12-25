@@ -19,9 +19,13 @@ const ADDRESS: &str = "https://graphql.anilist.co";
 /// Os romances ficam de fora: costumam ter o nome do mangá e outro autor.
 const QUERY: &str = "query($search:String){Page(perPage:10){media(search:$search,type:MANGA,format_not:NOVEL){id popularity title{romaji english native} synonyms staff(sort:RELEVANCE,perPage:10){edges{role node{name{full}}}}}}}";
 
-/// As funções que fazem de alguém o autor. Numa adaptação, entram o autor da
-/// obra original e o do quadrinho.
-const ROLES: [&str; 3] = ["original creator", "original story", "story"];
+/// As funções que fazem de alguém o autor: quem fez o quadrinho e, numa
+/// adaptação, quem escreveu a história.
+const ROLES: [&str; 3] = ["original story", "story", "art"];
+
+/// Quem criou a franquia, muitas vezes uma empresa. Só vale se não houver
+/// ninguém das funções acima.
+const FALLBACK_ROLE: &str = "original creator";
 
 /// Entre obras de mesmo nome, só vale a que for tantas vezes mais lida que
 /// qualquer outra de outro autor.
@@ -219,22 +223,25 @@ fn work_of(answer: &Value, name: &str) -> Option<Work> {
         .then(|| first.clone())
 }
 
-/// Quem assina a história de uma obra.
+/// Quem assina uma obra.
 fn credited(media: &Value) -> Option<String> {
     let staff = media["staff"]["edges"].as_array()?;
-    let mut names: Vec<&str> = Vec::new();
-    for wanted in ROLES {
-        for edge in staff {
-            // "Story & Art (vol 1-3)" é "story".
-            let role = edge["role"].as_str().unwrap_or_default().to_lowercase();
-            let role = role.split(['&', '(']).next().unwrap_or_default().trim();
-            if role == wanted
-                && let Some(name) = edge["node"]["name"]["full"].as_str()
-                && !names.contains(&name)
-            {
-                names.push(name);
+    let named = |wanted: &[&str]| {
+        let mut names: Vec<&str> = Vec::new();
+        for &wanted in wanted {
+            for edge in staff {
+                // "Story & Art (vol 1-3)" é "story".
+                let role = edge["role"].as_str().unwrap_or_default().to_lowercase();
+                let role = role.split(['&', '(']).next().unwrap_or_default().trim();
+                if role == wanted
+                    && let Some(name) = edge["node"]["name"]["full"].as_str()
+                    && !names.contains(&name)
+                {
+                    names.push(name);
+                }
             }
         }
-    }
-    (!names.is_empty()).then(|| names.join(", "))
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    named(&ROLES).or_else(|| named(&[FALLBACK_ROLE]))
 }

@@ -25,7 +25,7 @@ const action =
 type Props = {
   book: QueuedBook;
   onRemove: () => void;
-  onLocate: () => void;
+  onLocate: (folder: boolean) => void;
   onShow: () => void;
 };
 
@@ -67,9 +67,12 @@ export function BookRow({ book, onRemove, onLocate, onShow }: Props) {
         {missing && (
           <>
             <p className="text-sm break-all text-muted select-text">{book.source}</p>
-            <div className="mt-2 flex gap-2">
-              <Button className={action} onClick={onLocate}>
-                {texts.locate}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button className={action} onClick={() => onLocate(false)}>
+                {texts.locateFile}
+              </Button>
+              <Button className={action} onClick={() => onLocate(true)}>
+                {texts.locateFolder}
               </Button>
               <Button className={action} onClick={onRemove}>
                 {texts.removeMissing}

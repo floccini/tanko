@@ -17,13 +17,14 @@ mod store;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 
 pub use error::Error;
+use source::Source;
 
 /// Onde o núcleo grava.
 #[derive(Debug, Clone)]
@@ -45,16 +46,18 @@ pub enum Command {
     /// Traz de volta a sessão anterior, um Livro por vez, e apaga as sobras de
     /// uma conversão interrompida. Nada é convertido sozinho.
     Restore,
-    /// Põe cada Fonte na Fila como um Livro. As soltas juntas entram em ordem
-    /// natural.
+    /// Põe na Fila o que foi solto ou escolhido em um mesmo gesto. Cada arquivo
+    /// ou pasta é uma Fonte e vira um Livro; as imagens soltas juntas formam uma
+    /// só. As Fontes entram em ordem natural.
     Add { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila ou dos Concluídos. Não vale para o que está sendo
     /// convertido. Nenhum arquivo é apagado.
     Remove { id: BookId },
     /// Esvazia os Concluídos. Nenhum arquivo é apagado.
     ClearDone,
-    /// Aponta a nova Fonte de um Livro cuja Fonte mudou de lugar.
-    Locate { id: BookId, source: PathBuf },
+    /// Aponta onde está agora a Fonte de um Livro que mudou de lugar. Vários
+    /// caminhos são as imagens soltas de uma mesma Fonte.
+    Locate { id: BookId, sources: Vec<PathBuf> },
     /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
     /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
     ConvertQueue,
@@ -66,6 +69,7 @@ pub enum Event {
     /// Também emitido quando a Fonte já esperava na Fila, com o mesmo `id`.
     Added {
         id: BookId,
+        /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
         source: PathBuf,
         title: String,
     },
@@ -137,11 +141,11 @@ impl Core {
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
-                for source in sources {
+                for source in Source::group(sources) {
                     let (entry, saved) = self.change(|queue| queue.add(&source));
                     on_event(Event::Added {
                         id: entry.id,
-                        source: entry.source,
+                        source: entry.source.path().to_path_buf(),
                         title: entry.title,
                     });
                     report(saved, &mut on_event);
@@ -161,12 +165,15 @@ impl Core {
                 }
                 report(saved, &mut on_event);
             }
-            Command::Locate { id, source } => {
+            Command::Locate { id, sources } => {
+                let Some(source) = Source::group(sources).into_iter().next() else {
+                    return;
+                };
                 let (located, saved) = self.change(|queue| queue.locate(id, &source));
                 match located {
                     Some(queue::Located::Moved(entry)) => on_event(Event::Located {
                         id,
-                        source: entry.source,
+                        source: entry.source.path().to_path_buf(),
                         title: entry.title,
                     }),
                     Some(queue::Located::Duplicate) => on_event(Event::Removed { id }),
@@ -200,7 +207,7 @@ impl Core {
             };
             on_event(Event::Added {
                 id,
-                source: entry.source,
+                source: entry.source.path().to_path_buf(),
                 title: entry.title,
             });
             if let Some(book) = entry.book {
@@ -247,7 +254,7 @@ impl Core {
     fn convert(
         &self,
         id: BookId,
-        source: &Path,
+        source: &Source,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.

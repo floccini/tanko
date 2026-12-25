@@ -149,7 +149,7 @@ fn a_missing_source_is_reported_and_can_be_located() {
         &core,
         Command::Locate {
             id: 1,
-            source: new.clone(),
+            sources: vec![new.clone()],
         },
     );
     assert_eq!(
@@ -188,7 +188,7 @@ fn locating_a_source_already_waiting_does_not_leave_two_books() {
         &core,
         Command::Locate {
             id: 1,
-            source: second.clone(),
+            sources: vec![second.clone()],
         },
     );
 
@@ -254,7 +254,7 @@ fn a_damaged_record_does_not_take_the_others_with_it() {
     fs::create_dir_all(sandbox.data()).unwrap();
     let data = serde_json::json!({ "books": [
         { "id": "um" },
-        { "id": 7, "source": source, "title": "Título corrigido" },
+        { "id": 7, "source": { "path": source }, "title": "Título corrigido" },
     ]});
     fs::write(sandbox.data().join("fila.json"), data.to_string()).unwrap();
 
@@ -287,4 +287,63 @@ fn a_change_that_cannot_be_saved_still_happens_and_is_reported() {
             }
         ]
     ));
+}
+
+#[test]
+fn folders_and_loose_images_come_back_and_are_still_converted() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.dir.path().join("Pasta v1.5");
+    let loose = sandbox.dir.path().join("soltas");
+    for dir in [&folder, &loose] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("1.jpg"), jpeg(10)).unwrap();
+        fs::write(dir.join("2.jpg"), jpeg(20)).unwrap();
+    }
+    let images = [loose.join("1.jpg"), loose.join("2.jpg")];
+    add(&sandbox.core(), &[&folder, &images[0], &images[1]]);
+
+    let (core, events) = reopen(&sandbox);
+
+    assert_eq!(
+        events,
+        [
+            added(1, &folder, "Pasta v1.5"),
+            added(2, &images[0], "soltas")
+        ]
+    );
+    convert_queue(&core);
+    assert_eq!(
+        Sandbox::files_in(&sandbox.books()),
+        ["Pasta v1.5.mobi", "soltas.mobi"]
+    );
+}
+
+#[test]
+fn loose_images_are_missing_if_any_one_is_and_can_be_located_together() {
+    let sandbox = Sandbox::new();
+    let images = ["1.jpg", "2.jpg"].map(|name| sandbox.dir.path().join(name));
+    for path in &images {
+        fs::write(path, jpeg(10)).unwrap();
+    }
+    add(&sandbox.core(), &[&images[0], &images[1]]);
+    let moved = sandbox.dir.path().join("3.jpg");
+    fs::rename(&images[1], &moved).unwrap();
+
+    let (core, events) = reopen(&sandbox);
+    assert!(matches!(
+        events.last(),
+        Some(Event::Failed {
+            error: Error::SourceNotFound,
+            ..
+        })
+    ));
+
+    run(
+        &core,
+        Command::Locate {
+            id: 1,
+            sources: vec![images[0].clone(), moved],
+        },
+    );
+    assert_eq!(reopen(&sandbox).1.len(), 1);
 }

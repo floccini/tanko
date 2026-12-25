@@ -80,13 +80,23 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, [add]);
 
-  async function choose() {
+  const fileFilters = [
+    { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
+  ];
+
+  // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
+  async function chooseFiles() {
     const paths = await open({
-      title: texts.dialogTitle,
+      title: texts.filesDialogTitle,
       multiple: true,
-      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+      filters: fileFilters,
     });
     if (paths) add(paths);
+  }
+
+  async function chooseFolder() {
+    const path = await open({ title: texts.folderDialogTitle, directory: true });
+    if (path) add([path]);
   }
 
   async function start() {
@@ -103,12 +113,14 @@ export function App() {
     setSummary({ ...run });
   }
 
-  async function locate({ id, title }: QueuedBook) {
-    const path = await open({
+  async function locate({ id, title }: QueuedBook, directory: boolean) {
+    const chosen = await open({
       title: texts.locateTitle(title),
-      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+      directory,
+      multiple: !directory,
+      filters: directory ? undefined : fileFilters,
     });
-    if (path) await send({ type: "locate", id, source: path });
+    if (chosen) await send({ type: "locate", id, sources: [chosen].flat() });
   }
 
   const row = (book: QueuedBook) => (
@@ -116,7 +128,7 @@ export function App() {
       key={book.id}
       book={book}
       onRemove={() => void send({ type: "remove", id: book.id })}
-      onLocate={() => void locate(book)}
+      onLocate={(folder) => void locate(book, folder)}
       onShow={() => {
         if (book.state.step !== "done") return;
         showBook(book.state.book).catch(() => notice(texts.showFailed));
@@ -140,17 +152,27 @@ export function App() {
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
             <p className="text-sm text-muted">{texts.dropHint}</p>
-            <Button className={quiet} onClick={choose}>
-              {texts.choose}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button className={quiet} onClick={chooseFiles}>
+                {texts.chooseFiles}
+              </Button>
+              <Button className={quiet} onClick={chooseFolder}>
+                {texts.chooseFolder}
+              </Button>
+            </div>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
-              <Button className={quiet} onClick={choose}>
-                {texts.chooseMore}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button className={quiet} onClick={chooseFiles}>
+                  {texts.addFiles}
+                </Button>
+                <Button className={quiet} onClick={chooseFolder}>
+                  {texts.addFolder}
+                </Button>
+              </div>
             </div>
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
               {pending.map(row)}

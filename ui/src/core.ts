@@ -10,7 +10,7 @@ export type CoreCommand =
   | { type: "restore" | "clearDone" | "convertQueue" }
   | { type: "add"; sources: string[] }
   | { type: "remove"; id: number }
-  | { type: "locate"; id: number; source: string };
+  | { type: "locate"; id: number; sources: string[] };
 
 export type CoreEvent =
   | { type: "added" | "located"; id: number; source: string; title: string }

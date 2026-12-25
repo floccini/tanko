@@ -260,12 +260,12 @@ impl Pages {
     pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
         let Image { name, origin } = &self.images[page];
         let name = name.clone();
-        let corrupt = || Error::CorruptImage { name: name.clone() };
+        let corrupt = || Error::corrupt(&name);
         let data = match origin {
-            Origin::File(path) => {
-                let file = File::open(path).map_err(Error::unreadable)?;
-                read_limited(file).map_err(Error::unreadable)?
-            }
+            // Um arquivo que não abre é uma imagem com defeito, não a Fonte toda.
+            Origin::File(path) => File::open(path)
+                .and_then(read_limited)
+                .map_err(|_| corrupt())?,
             Origin::Entry(index) => {
                 let zip = self.zip.as_mut().ok_or_else(corrupt)?;
                 let entry = zip.by_index(*index).map_err(|error| match error {

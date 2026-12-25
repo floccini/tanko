@@ -139,7 +139,8 @@ fn progress_is_reported_until_completion() {
             Event::Completed {
                 id: 1,
                 book: path,
-                send_to_kindle: None
+                send_to_kindle: None,
+                missing: vec![]
             },
         ]
     );
@@ -232,8 +233,8 @@ fn a_source_that_cannot_become_a_book_says_why_and_leaves_nothing() {
     );
     assert_eq!(
         why(&corrupt),
-        Error::CorruptImage {
-            name: "2.jpg".into()
+        Error::CorruptImages {
+            names: vec!["2.jpg".into()]
         }
     );
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());
@@ -391,8 +392,8 @@ fn every_kind_of_source_says_why_it_was_refused() {
     );
     assert_eq!(
         why(broken.parent().unwrap()),
-        Error::CorruptImage {
-            name: "1.jpg".into()
+        Error::NoReadableImages {
+            names: vec!["1.jpg".into()]
         }
     );
     assert_eq!(

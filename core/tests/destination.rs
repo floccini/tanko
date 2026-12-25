@@ -330,7 +330,8 @@ fn titles_windows_would_refuse_become_valid_file_names() {
             Some(&Event::Completed {
                 id: 1,
                 book: sandbox.books().join(expected),
-                send_to_kindle: None
+                send_to_kindle: None,
+                missing: vec![]
             }),
             "{name}"
         );

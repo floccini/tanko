@@ -19,7 +19,10 @@ const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
-  const [converting, setConverting] = useState(false);
+  // Pedidos de conversão sem resposta: "Converter mesmo assim" pode entrar no
+  // meio de outra.
+  const [runs, setRuns] = useState(0);
+  const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
@@ -130,11 +133,10 @@ export function App() {
     void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
   }
 
-  async function start() {
-    if (!format) return;
-    setConverting(true);
-    await send({ type: "convertQueue", format });
-    setConverting(false);
+  async function convert(command: CoreCommand) {
+    setRuns((n) => n + 1);
+    await send(command);
+    setRuns((n) => n - 1);
   }
 
   const count = (step: "done" | "failed" | "skipped") =>
@@ -185,6 +187,9 @@ export function App() {
                   key={book.id}
                   book={book}
                   onRemove={() => void send({ type: "remove", id: book.id })}
+                  onConvertAnyway={() =>
+                    format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
+                  }
                 />
               ))}
             </ul>
@@ -258,7 +263,7 @@ export function App() {
           <Button
             className={`${primary} ml-auto`}
             disabled={!format || pending === 0 || converting || saving}
-            onClick={start}
+            onClick={() => format && void convert({ type: "convertQueue", format })}
           >
             {converting ? texts.converting : texts.convert}
           </Button>

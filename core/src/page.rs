@@ -32,16 +32,38 @@ pub fn fit((width, height): (u32, u32), (screen_w, screen_h): (u32, u32)) -> (u3
     )
 }
 
+/// Se o JPEG chega até o marcador de fim. Percorre os segmentos, porque uma
+/// miniatura embutida tem o seu próprio marcador de fim.
+fn jpeg_is_complete(data: &[u8]) -> bool {
+    let mut at = 2; // depois do marcador de início
+    while let Some(&[first, marker]) = data.get(at..at + 2) {
+        match (first, marker) {
+            (0xff, 0xd9) => return true,
+            // Dado comprimido, preenchimento e marcadores sem tamanho.
+            (0xff, 0x00 | 0x01 | 0xd0..=0xd8) => at += 2,
+            (0xff, 0xff) => at += 1,
+            (0xff, _) => match data.get(at + 2..at + 4) {
+                Some(&[high, low]) => at += 2 + usize::from(u16::from_be_bytes([high, low])),
+                _ => return false,
+            },
+            _ => at += 1,
+        }
+    }
+    false
+}
+
 /// A imagem é sempre decodificada inteira, para que um arquivo corrompido não
 /// vire um Livro quebrado.
 pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Error> {
-    let corrupt = || Error::CorruptImage {
-        name: name.to_string(),
-    };
+    let corrupt = || Error::corrupt(name);
     let reader = ImageReader::new(Cursor::new(&data))
         .with_guessed_format()
         .map_err(|_| corrupt())?;
     let format = reader.format();
+    // O decodificador completa em silêncio um JPEG cortado no meio.
+    if format == Some(ImageFormat::Jpeg) && !jpeg_is_complete(&data) {
+        return Err(corrupt());
+    }
     let mut decoder = reader.into_decoder().map_err(|_| corrupt())?;
     let orientation = decoder.orientation().map_err(|_| corrupt())?;
     let mut image = DynamicImage::from_decoder(decoder).map_err(|_| corrupt())?;

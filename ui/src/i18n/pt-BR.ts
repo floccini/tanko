@@ -33,6 +33,12 @@ export const texts = {
   },
   remove: (title: string) => `Tirar “${title}” da Fila`,
   progressLabel: (title: string) => `Progresso de “${title}”`,
+  incomplete: (count: number) =>
+    count === 1
+      ? "Livro pronto, com Páginas faltando: 1 imagem ficou de fora"
+      : `Livro pronto, com Páginas faltando: ${count} imagens ficaram de fora`,
+  images: "Imagens com defeito",
+  convertAnyway: "Converter mesmo assim",
   summary: (done: number, failed: number, skipped: number) =>
     [
       done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),
@@ -68,7 +74,11 @@ export const texts = {
       "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
     unsupportedImage: (name: string) =>
       `A imagem “${name}” é de um tipo não aceito. Converta para JPEG, PNG ou WebP.`,
-    corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
+    corruptImages: (count: number) =>
+      count === 1
+        ? "1 imagem está corrompida. Nenhum Livro foi gerado."
+        : `${count} imagens estão corrompidas. Nenhum Livro foi gerado.`,
+    noReadableImages: () => "Nenhuma imagem pôde ser lida. Nenhum Livro foi gerado.",
     folderNotFound: (folder: string) =>
       `A pasta “${folder}” não existe. Conecte o disco ou escolha outra em “Mudar pasta”.`,
     folderDenied: (folder: string) =>

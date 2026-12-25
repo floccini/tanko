@@ -272,7 +272,11 @@ impl Treatment {
 
     /// Com os tons já medidos, se [`Self::measures`] pediu.
     pub fn new(pages: &mut Pages, options: &Options, tones: &Histogram) -> Self {
-        let landscape = is_landscape_book(pages);
+        Self::with(options, tones, is_landscape_book(pages))
+    }
+
+    /// Como [`Self::new`], para quem já sabe se o Livro é em paisagem.
+    pub fn with(options: &Options, tones: &Histogram, landscape: bool) -> Self {
         Self {
             profile: options.profile,
             adjustments: options.adjustments,

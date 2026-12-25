@@ -101,6 +101,7 @@ export type CoreCommand =
   | { type: "setKeepWhole"; id: number; image: string; keepWhole: boolean }
   | { type: "listImages"; id: number }
   | { type: "previewImage"; id: number; image: string; session: number }
+  | { type: "measurePreview"; id: number; session: number }
   | { type: "closePreview"; session: number }
   | { type: "thumbnail"; id: number; cover: CoverChoice | null }
   | { type: "remove"; id: number }
@@ -166,9 +167,11 @@ type PreviewEvent =
       pages: string[];
       /** `null` quando "Não dividir" não vale para a imagem. */
       keepWhole: boolean | null;
+      exact: boolean;
     }
   | { type: "imagePreviewFailed"; id: number; image: string; error: CoreError }
-  | { type: "measuring"; id: number; done: number; total: number };
+  | { type: "measuring"; id: number; done: number; total: number }
+  | { type: "measured"; id: number };
 
 /** Os eventos do envio por cabo, que não mudam a Fila. */
 export type CableEvent =

@@ -105,6 +105,7 @@ fn main() -> ExitCode {
         | Event::Preview { .. }
         | Event::ImagePreviewFailed { .. }
         | Event::Measuring { .. }
+        | Event::Measured { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }

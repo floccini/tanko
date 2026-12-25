@@ -157,6 +157,13 @@ impl Histogram {
         }
     }
 
+    /// Junta os tons medidos à parte. A ordem não muda o resultado.
+    pub fn merge(&mut self, other: &Self) {
+        for (total, &count) in self.0.iter_mut().zip(&other.0) {
+            *total += count;
+        }
+    }
+
     /// Estica o preto e o branco do Livro até os extremos, de leve: o preto
     /// nunca sobe mais que o tom 64, nem o branco desce abaixo de 192.
     pub fn levels(&self) -> Option<Levels> {

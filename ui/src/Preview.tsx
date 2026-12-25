@@ -19,7 +19,14 @@ import type { QueuedBook } from "./queue";
 import { checkbox, quiet } from "./styles";
 
 type Shown =
-  | { image: string; original: string; pages: string[]; keepWhole: boolean | null }
+  | {
+      image: string;
+      original: string;
+      pages: string[];
+      keepWhole: boolean | null;
+      /** Falso enquanto o Livro é medido: as Páginas ainda podem mudar um pouco. */
+      exact: boolean;
+    }
   | { image: string; error: CoreError };
 
 /** Cresce a cada preview aberto, mesmo depois de a tela ser recarregada. */
@@ -27,7 +34,8 @@ let lastSession = 0;
 
 /**
  * As imagens da Fonte e o que o núcleo prepara de cada uma. Há um pedido por
- * vez: folhear depressa só pede a imagem em que se parou.
+ * vez: folhear depressa só pede a imagem em que se parou. Enquanto isso, o
+ * Livro inteiro é medido; no fim, a imagem na tela é pedida de novo.
  */
 function usePreview(id: number, index: number) {
   // `null` é uma Fonte que não pôde ser lida.
@@ -48,16 +56,19 @@ function usePreview(id: number, index: number) {
     let answered: string | undefined;
     // Uma marca mudou com um pedido em andamento: a resposta dele é velha.
     let outdated = false;
+    let measured = false;
+    // A imagem na tela veio antes de o Livro ser medido.
+    let provisional = false;
 
     async function next() {
       const image = wanted.current;
       if (!open || busy || image === undefined || image === answered) return;
       busy = true;
       outdated = false;
+      const after = measured;
       let answer: Shown | undefined;
       await execute({ type: "previewImage", id, image, session }, (event: CoreEvent) => {
         if (!open) return;
-        if (event.type === "measuring") setMeasuring(event);
         if (event.type === "preview") {
           const jpeg = (data: string) => `data:image/jpeg;base64,${data}`;
           answer = {
@@ -65,6 +76,7 @@ function usePreview(id: number, index: number) {
             original: `data:${event.mime};base64,${event.original}`,
             pages: event.pages.map(jpeg),
             keepWhole: event.keepWhole,
+            exact: event.exact,
           };
         }
         if (event.type === "imagePreviewFailed") answer = { image, error: event.error };
@@ -72,10 +84,10 @@ function usePreview(id: number, index: number) {
         answer = { image, error: { kind: "unreadableSource", detail: String(detail) } };
       });
       busy = false;
+      provisional = !after && answer !== undefined && "exact" in answer && !answer.exact;
       // Sem resposta, o Livro saiu da Fila: não adianta pedir de novo.
-      answered = outdated ? undefined : image;
+      answered = outdated || (provisional && measured) ? undefined : image;
       if (!open) return;
-      setMeasuring(null);
       if (answer) setShown(answer);
       void next();
     }
@@ -86,6 +98,19 @@ function usePreview(id: number, index: number) {
       outdated = true;
       void next();
     };
+    void execute({ type: "measurePreview", id, session }, (event: CoreEvent) => {
+      if (open && event.type === "measuring") setMeasuring(event);
+    })
+      // A falha de uma Fonte aparece no pedido de cada imagem.
+      .catch(() => {})
+      .then(() => {
+        if (!open) return;
+        measured = true;
+        setMeasuring(null);
+        if (!provisional) return;
+        answered = undefined;
+        void next();
+      });
     listImages(id).then(
       (found) => open && setImages(found),
       () => open && setImages(null),
@@ -173,21 +198,7 @@ export function Preview({ book, direction, onKeepWhole, onClose }: Props) {
           ) : !shown ? (
             <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3">
               <LoaderCircle aria-hidden className="size-6 text-accent motion-safe:animate-spin" />
-              <p className="text-sm text-muted">
-                {measuring ? texts.preview.measuring : texts.preview.loading}
-              </p>
-              {measuring && (
-                <Progress.Root
-                  aria-label={texts.preview.measuring}
-                  value={measuring.done}
-                  max={measuring.total}
-                  className="w-64 max-w-full"
-                >
-                  <Progress.Track className="h-2 overflow-hidden rounded-full bg-line">
-                    <Progress.Indicator className="h-full bg-accent transition-[width]" />
-                  </Progress.Track>
-                </Progress.Root>
-              )}
+              <p className="text-sm text-muted">{texts.preview.loading}</p>
             </div>
           ) : "error" in shown ? (
             <p className="flex-1 break-all text-sm text-danger select-text">
@@ -232,6 +243,23 @@ export function Preview({ book, direction, onKeepWhole, onClose }: Props) {
                   </label>
                 )}
               </Side>
+            </div>
+          )}
+
+          {measuring && shown && "exact" in shown && !shown.exact && (
+            <div className="flex flex-col gap-1">
+              <p className="text-center text-xs text-muted">
+                {texts.preview.measuring(measuring.done, measuring.total)}
+              </p>
+              <Progress.Root
+                aria-label={texts.preview.measuringLabel}
+                value={measuring.done}
+                max={measuring.total}
+              >
+                <Progress.Track className="h-1 overflow-hidden rounded-full bg-line">
+                  <Progress.Indicator className="h-full bg-accent transition-[width]" />
+                </Progress.Track>
+              </Progress.Root>
             </div>
           )}
 

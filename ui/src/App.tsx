@@ -148,6 +148,7 @@ export function App() {
         case "preview":
         case "imagePreviewFailed":
         case "measuring":
+        case "measured":
         case "kindle":
           break;
         case "inspected":

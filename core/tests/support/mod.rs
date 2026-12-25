@@ -1,6 +1,7 @@
 //! Fontes geradas na hora e leitores de Livros independentes de quem os grava.
 #![allow(dead_code)] // Cada arquivo de teste usa uma parte daqui.
 
+use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
 use std::{
     fs::File,
     io::{Cursor, Read, Write},
@@ -117,6 +118,28 @@ impl Sandbox {
             zip.write_all(data).unwrap();
         }
         zip.finish().unwrap();
+        path
+    }
+
+    /// Um 7z, em um bloco só (sólido, o comum) ou um bloco por arquivo.
+    pub fn seven_z(&self, name: &str, entries: &[(&str, Vec<u8>)], solid: bool) -> PathBuf {
+        let path = self.dir.path().join(name);
+        let mut writer = ArchiveWriter::new(File::create(&path).unwrap()).unwrap();
+        let entry = |name: &str| ArchiveEntry::new_file(name);
+        if solid {
+            let (list, data) = entries
+                .iter()
+                .map(|(name, data)| (entry(name), SourceReader::new(data.as_slice())))
+                .unzip();
+            writer.push_archive_entries::<&[u8]>(list, data).unwrap();
+        } else {
+            for (name, data) in entries {
+                writer
+                    .push_archive_entry(entry(name), Some(data.as_slice()))
+                    .unwrap();
+            }
+        }
+        writer.finish().unwrap();
         path
     }
 

@@ -12,6 +12,8 @@ pub enum Error {
         detail: String,
     },
     PasswordProtected,
+    /// Um RAR, mesmo que com outra extensão.
+    RarArchive,
     NoImages,
     UnsupportedImage {
         name: String,

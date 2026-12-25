@@ -220,6 +220,14 @@ export const texts = {
     deviceDisconnected: () =>
       "O Kindle foi desconectado e o Livro não foi enviado. Ligue o cabo e envie de novo.",
     deviceFull: () => "O Livro não cabe no Kindle. Libere espaço nele e envie de novo.",
+    deviceBusy: () =>
+      "Outro programa está usando o Kindle. Ejete o Kindle no gerenciador de arquivos, sem tirar o cabo, e envie de novo.",
+    deviceDenied: () =>
+      "O sistema não deixou o Tankō abrir o Kindle. Desconecte e conecte o cabo; se continuar, instale o Tankō pelo pacote .deb ou .rpm.",
+    deviceLocked: () =>
+      "O Kindle não está mostrando os arquivos. Desbloqueie o Kindle, espere alguns segundos e envie de novo.",
+    deviceFailed: () =>
+      "O Kindle recusou a cópia. Desconecte, conecte o cabo e envie de novo.",
     bookNotFound: () =>
       "Não achei o arquivo do Livro. Ele pode ter sido movido ou apagado.",
     unexpected: () => "Algo deu errado na conversão.",

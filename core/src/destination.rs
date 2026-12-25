@@ -35,11 +35,23 @@ pub struct Destination {
 /// interrupção possa ser apagada sem risco.
 const TEMPORARY: &str = ".tanko-";
 
+/// Se o nome é de uma cópia em andamento do app.
+pub fn is_temporary(name: &str) -> bool {
+    name.starts_with(TEMPORARY) && name.ends_with(".tmp")
+}
+
+/// Um nome de cópia em andamento; nunca se repete neste processo.
+pub fn temporary_name() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{TEMPORARY}{}-{next}.tmp", std::process::id())
+}
+
 pub fn remove_temporaries(dir: &Path) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(TEMPORARY) && name.ends_with(".tmp") {
+        if is_temporary(&name) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -47,10 +59,8 @@ pub fn remove_temporaries(dir: &Path) {
 
 /// Um nome de arquivo novo e vazio, que não é de mais ninguém.
 pub fn temporary(dir: &Path) -> io::Result<PathBuf> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {
-        let next = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{TEMPORARY}{}-{next}.tmp", std::process::id()));
+        let path = dir.join(temporary_name());
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => return Ok(path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -112,18 +122,6 @@ fn is_device(name: &str) -> bool {
         })
     };
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
-}
-
-/// Primeiro nome livre: "Nome (2).mobi", "Nome (3).mobi"...
-pub fn free_path(dir: &Path, name: &str, extension: &str) -> PathBuf {
-    let mut n = 2;
-    loop {
-        let path = dir.join(format!("{name} ({n}).{extension}"));
-        if !path.exists() {
-            return path;
-        }
-        n += 1;
-    }
 }
 
 /// Se `file` é uma das Partes de um Livro: "Nome (1 de 3).epub".

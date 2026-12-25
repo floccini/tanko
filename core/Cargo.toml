@@ -10,6 +10,11 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Fixado: a biblioteca é nova e fica isolada em converter.rs (ADR 0002, proposto).
 kindling-mobi = "=0.46.4"
+# Kindles que usam MTP (MIT ou Apache-2.0, sem bibliotecas do sistema). Fixado:
+# muda depressa, e fica isolado em mtp.rs.
+mtp-rs = "=0.43.1"
+futures = "0.3"
+bytes = "1"
 roxmltree = "0.21"
 ureq = "3"
 serde = { version = "1", features = ["derive"] }
@@ -24,5 +29,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
 
 [dev-dependencies]
+# O Kindle MTP dos testes é uma pasta.
+mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
 base64 = "0.22"
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress"] }

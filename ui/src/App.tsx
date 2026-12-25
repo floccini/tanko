@@ -5,7 +5,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { BookOpen, Check, Minus } from "lucide-react";
+import { BookOpen, Check, Minus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AdvancedOptions, type Choices } from "./AdvancedOptions";
@@ -255,6 +255,12 @@ export function App() {
     });
   }
 
+  // Só tira da Fila: nenhum arquivo é apagado.
+  async function removeChosen(ids: number[]) {
+    setSelection([]);
+    for (const id of ids) await send({ type: "remove", id });
+  }
+
   async function save(
     id: number,
     details: Details | null,
@@ -375,24 +381,35 @@ export function App() {
               </div>
             </div>
             {joinable.length > 0 && (
-              // O recuo alinha esta caixinha com as das linhas.
-              <label className="-mb-1 flex w-fit cursor-pointer items-center gap-3 pl-[13px] text-sm">
-                <Checkbox.Root
-                  checked={chosen.length === joinable.length}
-                  indeterminate={chosen.length > 0 && chosen.length < joinable.length}
-                  onCheckedChange={(all) => setSelection(all ? joinable.map((b) => b.id) : [])}
-                  className={checkbox}
-                >
-                  <Checkbox.Indicator>
-                    {chosen.length === joinable.length ? (
-                      <Check aria-hidden className="size-4" />
-                    ) : (
-                      <Minus aria-hidden className="size-4" />
-                    )}
-                  </Checkbox.Indicator>
-                </Checkbox.Root>
-                {texts.join.selectAll}
-              </label>
+              <div className="-mb-1 flex min-h-8 flex-wrap items-center justify-between gap-x-3">
+                {/* O recuo alinha esta caixinha com as das linhas. */}
+                <label className="flex w-fit cursor-pointer items-center gap-3 pl-[13px] text-sm">
+                  <Checkbox.Root
+                    checked={chosen.length === joinable.length}
+                    indeterminate={chosen.length > 0 && chosen.length < joinable.length}
+                    onCheckedChange={(all) => setSelection(all ? joinable.map((b) => b.id) : [])}
+                    className={checkbox}
+                  >
+                    <Checkbox.Indicator>
+                      {chosen.length === joinable.length ? (
+                        <Check aria-hidden className="size-4" />
+                      ) : (
+                        <Minus aria-hidden className="size-4" />
+                      )}
+                    </Checkbox.Indicator>
+                  </Checkbox.Root>
+                  {texts.join.selectAll}
+                </label>
+                {chosen.length > 0 && (
+                  <Button
+                    className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-danger hover:bg-line"
+                    onClick={() => void removeChosen(chosen)}
+                  >
+                    <Trash2 aria-hidden className="size-4" />
+                    {texts.join.remove(chosen.length)}
+                  </Button>
+                )}
+              </div>
             )}
             {chosen.length === 1 && <p className="text-sm text-muted">{texts.join.hint}</p>}
             <div className="relative flex min-h-0 flex-1 basis-0 flex-col gap-4 overflow-auto">

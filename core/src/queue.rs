@@ -1,12 +1,10 @@
 //! A Fila: os Livros à espera de conversão, na ordem em que entraram.
 
-use std::path::{Path, PathBuf};
-
-use crate::BookId;
+use crate::{BookId, source::Source};
 
 struct Entry {
     id: BookId,
-    source: PathBuf,
+    source: Source,
     done: bool,
 }
 
@@ -22,14 +20,14 @@ pub struct Queue {
 
 impl Queue {
     /// Uma Fonte que já espera na Fila não entra de novo: devolve o Livro dela.
-    pub fn add(&mut self, source: &Path) -> BookId {
-        if let Some(entry) = self.entries.iter().find(|e| !e.done && e.source == source) {
+    pub fn add(&mut self, source: &Source) -> BookId {
+        if let Some(entry) = self.entries.iter().find(|e| !e.done && e.source == *source) {
             return entry.id;
         }
         self.last_id += 1;
         self.entries.push(Entry {
             id: self.last_id,
-            source: source.to_path_buf(),
+            source: source.clone(),
             done: false,
         });
         self.last_id
@@ -55,7 +53,7 @@ impl Queue {
     }
 
     /// Começa um Livro e devolve a sua Fonte; `None` se ele saiu da Fila.
-    pub fn start(&mut self, id: BookId) -> Option<PathBuf> {
+    pub fn start(&mut self, id: BookId) -> Option<Source> {
         let source = self.entries.iter().find(|e| e.id == id)?.source.clone();
         self.current = Some(id);
         Some(source)

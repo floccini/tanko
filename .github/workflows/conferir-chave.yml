@@ -1,0 +1,30 @@
+# Temporário: confere se os segredos combinam com a chave pública do app.
+name: Conferir a chave
+on:
+  push:
+    branches: [claude/project-thread-v1js6l]
+permissions:
+  contents: read
+jobs:
+  chave:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      - name: Assinar com os segredos e conferir com a chave do app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Falta o segredo TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || { echo "::error::Falta o segredo TAURI_SIGNING_PRIVATE_KEY_PASSWORD"; exit 1; }
+          echo teste > amostra
+          npx tauri signer sign amostra > /dev/null
+          jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json | base64 -d > chave.pub
+          base64 -d amostra.sig > amostra.minisig
+          minisign -V -p chave.pub -m amostra -x amostra.minisig

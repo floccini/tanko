@@ -124,6 +124,10 @@ export const texts = {
     ]
       .filter(Boolean)
       .join(", ") + ".",
+  update: {
+    downloading: (version: string) => `Baixando a versão ${version}…`,
+    ready: (version: string) => `A versão ${version} será instalada quando você fechar o Tankō.`,
+  },
   destination: "Os Livros vão para",
   changeFolder: "Mudar pasta",
   defaultFolder: "Usar a padrão",

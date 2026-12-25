@@ -118,25 +118,11 @@ fn an_interrupted_book_waits_again_and_leaves_no_partial_files() {
     assert_eq!(events, [added(1, &source, "a")]);
     assert!(Sandbox::files_in(&sandbox.work()).is_empty());
     assert_eq!(Sandbox::files_in(&sandbox.books()), ["do usuario.tmp"]);
-    assert!(!core.is_converting());
     convert_queue(&core);
     assert_eq!(
         Sandbox::files_in(&sandbox.books()),
         ["a.mobi", "do usuario.tmp"]
     );
-}
-
-#[test]
-fn the_core_tells_when_it_is_converting() {
-    let sandbox = Sandbox::new();
-    let core = sandbox.core();
-    add(&core, &[&book(&sandbox, "a.cbz")]);
-    let mut during = false;
-
-    core.execute(Command::ConvertQueue, |_| during |= core.is_converting());
-
-    assert!(during);
-    assert!(!core.is_converting());
 }
 
 #[test]

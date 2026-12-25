@@ -106,7 +106,8 @@ fn a_large_double_page_still_converts() {
 
     let mobi = read_mobi(&book(&sandbox.convert(&source)));
 
-    assert_eq!(mobi.pages.len(), 1);
+    // Uma Página por metade.
+    assert_eq!(mobi.pages.len(), 2);
 }
 
 #[test]

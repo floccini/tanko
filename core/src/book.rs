@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Choice, Error, Folders, Format,
+    Choice, DoublePages, Error, Folders, Format, ReadingDirection,
     converter::Converter,
     destination::{self, Destination},
     epub::EpubWriter,
@@ -62,21 +62,34 @@ pub struct Made {
     pub missing: Vec<String>,
 }
 
-/// Com `skip_corrupt`, o Livro sai sem as imagens que não puderam ser lidas;
-/// sem ele, qualquer uma delas impede o Livro. `None` se o usuário pulou o
-/// Livro porque o arquivo já existia.
-#[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
+/// As escolhas para um Livro.
+pub struct Options {
+    pub profile: &'static Profile,
+    pub format: Format,
+    pub direction: ReadingDirection,
+    pub double_pages: DoublePages,
+    /// O Livro sai sem as imagens que não puderam ser lidas; sem isto,
+    /// qualquer uma delas impede o Livro.
+    pub skip_corrupt: bool,
+}
+
+/// `None` se o usuário pulou o Livro porque o arquivo já existia.
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     destination: &Destination,
     source: &Source,
-    profile: &Profile,
-    format: Format,
-    skip_corrupt: bool,
+    options: &Options,
     on_progress: &mut dyn FnMut(usize, usize),
     ask: &mut dyn FnMut(&Path) -> Choice,
 ) -> Result<Option<Made>, Error> {
+    let &Options {
+        profile,
+        format,
+        direction,
+        double_pages,
+        skip_corrupt,
+    } = options;
     let mut pages = Pages::open(source)?;
     let title = source.title();
 
@@ -99,24 +112,21 @@ pub fn make(
         .or(profile::default().screen)
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
-    let mut epub = EpubWriter::new(out, screen)?;
-    // Um passo por Página e um para gravar o Livro.
+    let mut epub = EpubWriter::new(out, screen, direction)?;
+    // Um passo por imagem da Fonte e um para gravar o Livro.
     let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    direction.code().hash(&mut hash);
     // Segue até o fim para o usuário saber de todas as imagens de uma vez.
     let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
         match pages
             .read(page)
-            .and_then(|(name, data)| page::render(&name, data, profile))
+            .and_then(|(name, data)| page::render(&name, data, profile, direction, double_pages))
         {
-            Ok(page::Page {
-                jpeg,
-                width,
-                height,
-            }) => {
+            Ok(views) => {
                 // Só aqui, para o Capítulo apontar para uma Página que existe.
                 if let Some(chapter) = pages.chapter(page)
                     && chapters.insert(chapter.clone())
@@ -124,8 +134,15 @@ pub fn make(
                     chapter.hash(&mut hash);
                     epub.chapter(&chapter);
                 }
-                jpeg.hash(&mut hash);
-                epub.page(&jpeg, width, height)?;
+                for page::Page {
+                    jpeg,
+                    width,
+                    height,
+                } in views
+                {
+                    jpeg.hash(&mut hash);
+                    epub.page(&jpeg, width, height)?;
+                }
             }
             Err(Error::CorruptImages { names }) => missing.extend(names),
             Err(error) => return Err(error),

@@ -18,6 +18,23 @@ export const texts = {
     },
     epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
   },
+  advanced: "Avançado",
+  readingDirection: "Sentido de leitura",
+  readingDirections: {
+    rtl: { name: "Da direita para a esquerda", help: "Mangá." },
+    ltr: { name: "Da esquerda para a direita", help: "HQ ocidental." },
+  },
+  doublePages: "Páginas duplas",
+  doublePagesOptions: {
+    split: { name: "Dividir ao meio", help: "Cada metade vira uma Página, na ordem de leitura." },
+    rotate: { name: "Girar a imagem inteira", help: "Vire o Kindle de lado para ler." },
+    splitAndRotate: {
+      name: "Metades e inteira girada",
+      help: "As duas metades e, em seguida, a imagem inteira de lado.",
+    },
+  },
+  doublePagesOriginal: "O Perfil Original não divide nem gira as imagens.",
+  choiceNotSaved: "Não consegui guardar esta escolha. Continua valendo a anterior.",
   formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:

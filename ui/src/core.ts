@@ -19,6 +19,17 @@ export type Profile = {
 
 export type Format = "mobi" | "azw3" | "epub";
 
+export type ReadingDirection = "rtl" | "ltr";
+
+export type DoublePages = "split" | "rotate" | "splitAndRotate";
+
+export type Settings = {
+  format: Format;
+  readingDirection: ReadingDirection;
+  doublePages: DoublePages;
+  destination: string | null;
+};
+
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
@@ -30,6 +41,8 @@ export type CoreCommand =
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
+  | { type: "setReadingDirection"; direction: ReadingDirection }
+  | { type: "setDoublePages"; doublePages: DoublePages }
   | { type: "setDestination"; folder: string | null }
   | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
   | { type: "listProfiles" }
@@ -57,7 +70,7 @@ export type CoreEvent =
   | { type: "savedDataDamaged" }
   | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }
-  | { type: "settings"; settings: { format: Format; destination: string | null }; folder: string }
+  | { type: "settings"; settings: Settings; folder: string }
   | { type: "settingsNotSaved"; error: CoreError }
   | { type: "profiles"; profiles: Profile[]; selected: string }
   | { type: "rejected"; error: CoreError };

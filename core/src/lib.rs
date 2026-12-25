@@ -16,6 +16,7 @@ mod natural;
 mod page;
 mod profile;
 mod queue;
+mod reading;
 mod settings;
 mod source;
 mod store;
@@ -33,6 +34,7 @@ use destination::Destination;
 pub use error::Error;
 pub use format::Format;
 pub use profile::Profile;
+pub use reading::{DoublePages, ReadingDirection};
 pub use settings::Settings;
 use source::Source;
 
@@ -79,6 +81,11 @@ pub enum Command {
     LoadSettings,
     /// Lembra o Formato escolhido.
     SetFormat { format: Format },
+    /// Lembra o Sentido de leitura, que vale para o Livro inteiro.
+    SetReadingDirection { direction: ReadingDirection },
+    /// Lembra o tratamento das Páginas duplas.
+    #[serde(rename_all = "camelCase")]
+    SetDoublePages { double_pages: DoublePages },
     /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
     /// Vale a partir da próxima conversão.
     SetDestination { folder: Option<PathBuf> },
@@ -314,6 +321,12 @@ impl Core {
             }
             Command::LoadSettings => on_event(self.settings(settings::load(&self.folders.data))),
             Command::SetFormat { format } => on_event(self.set_format(format)),
+            Command::SetReadingDirection { direction } => {
+                on_event(self.choose(|settings| settings.reading_direction = direction));
+            }
+            Command::SetDoublePages { double_pages } => {
+                on_event(self.choose(|settings| settings.double_pages = double_pages));
+            }
             Command::SetDestination { folder } => match self.set_destination(folder) {
                 Ok(settings) => on_event(self.settings(settings)),
                 Err(error) => on_event(Event::Rejected { error }),
@@ -388,21 +401,36 @@ impl Core {
         (result, saved)
     }
 
-    fn set_format(&self, format: Format) -> Event {
+    /// Grava uma mudança nas configurações e devolve como ficaram.
+    fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Result<(), Error>) {
         // Uma gravação de cada vez, para uma não desfazer a outra.
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
-        settings.format = format;
-        match settings::save(&self.folders.data, &settings) {
-            Ok(()) => self.settings(settings),
-            Err(error) => Event::SettingsNotSaved { error },
+        change(&mut settings);
+        let saved = settings::save(&self.folders.data, &settings);
+        (settings, saved)
+    }
+
+    fn set_format(&self, format: Format) -> Event {
+        match self.update_settings(|settings| settings.format = format) {
+            (settings, Ok(())) => self.settings(settings),
+            (_, Err(error)) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    /// Para as escolhas que a conversão lê do disco: sem gravar, não valem.
+    fn choose(&self, change: impl FnOnce(&mut Settings)) -> Event {
+        match self.update_settings(change) {
+            (settings, Ok(())) => self.settings(settings),
+            (_, Err(error)) => Event::Rejected { error },
         }
     }
 
     /// Converte os Livros da conversão aberta na Fila, até acabarem.
     fn run(&self, on_event: &mut dyn FnMut(Event)) {
         let _run = Run(self);
-        // Um só Perfil para a Fila inteira.
+        // As mesmas escolhas para a Fila inteira.
+        let settings = settings::load(&self.folders.data);
         let profile = self.selected_profile();
         // Lida uma vez: mudar a pasta no meio não divide a conversão.
         let destination = self.destination();
@@ -413,8 +441,15 @@ impl Core {
             };
             let id = next.id;
             on_event(Event::Started { id });
+            let options = book::Options {
+                profile,
+                format: next.format,
+                direction: settings.reading_direction,
+                double_pages: settings.double_pages,
+                skip_corrupt: next.skip_corrupt,
+            };
             let result = self
-                .convert(&next, profile, &destination, &mut for_all, on_event)
+                .convert(&next, &options, &destination, &mut for_all, on_event)
                 .map(|made| {
                     made.map(|book::Made { path, missing }| queue::Done {
                         send_to_kindle: send_to_kindle(&path, next.format),
@@ -441,11 +476,10 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
     fn convert(
         &self,
         next: &queue::Next,
-        profile: &Profile,
+        options: &book::Options,
         destination: &Destination,
         for_all: &mut Option<Choice>,
         on_event: &mut dyn FnMut(Event),
@@ -460,9 +494,7 @@ impl Core {
                 &converter::KindlingMobi,
                 destination,
                 &next.source,
-                profile,
-                next.format,
-                next.skip_corrupt,
+                options,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
                     for_all.unwrap_or_else(|| {
@@ -559,10 +591,7 @@ impl Core {
         if profile::find(&id).is_none() {
             return Err(Error::UnknownProfile { name: id });
         }
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut settings = settings::load(&self.folders.data);
-        settings.profile = id;
-        settings::save(&self.folders.data, &settings)
+        self.update_settings(|settings| settings.profile = id).1
     }
 }
 

@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Format};
+use crate::{DoublePages, Error, Format, ReadingDirection};
 
 const FILE: &str = "configuracoes.json";
 
@@ -21,6 +21,8 @@ pub struct Settings {
     pub destination: Option<PathBuf>,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
+    pub reading_direction: ReadingDirection,
+    pub double_pages: DoublePages,
 }
 
 /// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.

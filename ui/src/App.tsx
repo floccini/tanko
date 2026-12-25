@@ -9,6 +9,7 @@ import { BookOpen, Check, Minus, Trash2, Usb } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AdvancedOptions, type Choices } from "./AdvancedOptions";
+import { AppVersion } from "./AppVersion";
 import { BookRow } from "./BookRow";
 import { useCable } from "./cable";
 import { ConflictDialog } from "./ConflictDialog";
@@ -659,7 +660,10 @@ export function App() {
                 : texts.convert}
           </Button>
         </div>
-        <UpdateNotice />
+        <div className="flex items-end gap-4">
+          <UpdateNotice />
+          <AppVersion />
+        </div>
       </footer>
       {edited && (
         <ErrorBoundary

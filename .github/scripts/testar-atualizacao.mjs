@@ -160,7 +160,7 @@ async function openAndClose(wait) {
   check(running(), "o app continua aberto");
   if (windows) powershell("(Get-Process tanko).CloseMainWindow() | Out-Null");
   else if (mac) execFileSync("osascript", ["-e", 'tell application id "io.github.floccini.tanko" to quit']);
-  else execFileSync("wmctrl", ["-c", "Tankō"]);
+  else execFileSync("wmctrl", ["-c", "Tank"]);
   await until(() => !running(), 30, "o app fechar");
 }
 

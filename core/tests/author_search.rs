@@ -281,3 +281,30 @@ fn what_the_user_typed_is_not_replaced() {
     // O Livro já espera na Fila com o autor em branco, como o usuário deixou.
     assert_eq!(authors(&core, &[&chapter]), [""]);
 }
+
+#[test]
+fn an_underscore_in_place_of_the_apostrophe_does_not_hide_the_work() {
+    let sandbox = Sandbox::new();
+    let jojo = source(&sandbox, "JoJo_s Adventure v10 (Digital).cbz");
+    let spaced = source(&sandbox, "Don_t_Stop_v01.cbz");
+    let gate = source(&sandbox, "Steins_Gate 0.cbz");
+    let service = Service::answering(&[]);
+    let core = sandbox.core().with_web(service.clone());
+
+    let names: Vec<String> = add(&core, &[&jojo, &spaced, &gate])
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Added { info, .. } => Some(info.name),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        names,
+        ["Don't Stop v01", "JoJo's Adventure v10", "Steins_Gate 0"]
+    );
+    assert_eq!(
+        service.asked(),
+        ["Don't Stop", "JoJo's Adventure", "Steins Gate 0"]
+    );
+}

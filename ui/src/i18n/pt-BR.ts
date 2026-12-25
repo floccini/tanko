@@ -98,6 +98,13 @@ export const texts = {
     failed: "Não foi convertido",
     skipped: "Pulado: o arquivo já existe",
   },
+  stages: {
+    unpacking: (source: string) => `Descompactando ${source}…`,
+    converting: "Convertendo Páginas…",
+    writing: (format: string) => `Gravando o ${format}…`,
+  },
+  percent: (percent: number) => `${percent}%`,
+  overall: "Conversão inteira",
   remove: (title: string) => `Tirar “${title}” da Fila`,
   clear: (title: string) => `Limpar “${title}” dos Concluídos (o arquivo fica)`,
   done: (count: number) => `Concluídos (${count})`,

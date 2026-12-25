@@ -368,6 +368,13 @@ impl Queue {
         false
     }
 
+    /// Os Livros que ainda esperam a vez na conversão em andamento.
+    pub fn waiting_in_run(&self) -> Vec<BookId> {
+        let pending = |id| self.entries.iter().any(|e| e.id == id && e.book.is_none());
+        let jobs = self.run.iter().flatten();
+        jobs.map(|job| job.id).filter(|&id| pending(id)).collect()
+    }
+
     /// O próximo Livro que pode começar. Os que `held` segura ficam para
     /// depois, assim como os que dariam o mesmo arquivo de um em andamento:
     /// juntos, um não veria o arquivo do outro. `busy` são os que ainda não

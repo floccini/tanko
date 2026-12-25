@@ -109,6 +109,11 @@ export type CoreCommand =
 
 export type Choice = "replace" | "skip" | "keepBoth";
 
+export type Stage =
+  | { name: "unpacking"; source: string }
+  | { name: "converting" }
+  | { name: "writing"; format: Format };
+
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
   | ({ type: "added" | "located"; id: number; source: string } & Info)
@@ -117,7 +122,7 @@ export type BookEvent =
   | { type: "unjoined"; id: number; books: ({ id: number; source: string } & Info)[] }
   | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "coverSearch"; id: number; active: boolean }
-  | { type: "progress"; id: number; done: number; total: number }
+  | { type: "progress"; id: number; stage: Stage; percent: number }
   | {
       type: "completed";
       id: number;
@@ -154,6 +159,7 @@ export type CoreEvent =
   | { type: "kindle"; connected: boolean }
   | { type: "deviceConflict"; id: number; book: string }
   | PreviewEvent
+  | { type: "overall"; percent: number }
   | { type: "savedDataDamaged" }
   | { type: "notSaved"; error: CoreError }
   | { type: "conflict"; id: number; book: string }

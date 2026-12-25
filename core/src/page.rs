@@ -121,8 +121,9 @@ pub fn measure(data: &[u8], profile: &Profile, adjustments: &Adjustments, tones:
 pub enum Shows {
     /// Na leitura, com este tratamento das Páginas duplas.
     Pages(DoublePages),
-    /// Uma só, de Capa: da Página dupla, a metade da frente.
-    Cover,
+    /// Uma só, de Capa: da Página dupla, a metade da frente. Em um livro em
+    /// paisagem, `whole`, a imagem não é Página dupla e fica inteira.
+    Cover { whole: bool },
     /// A Capa que não vem da Fonte: só é redimensionada.
     External,
 }
@@ -144,7 +145,7 @@ pub fn render(
     } = decode(&data).ok_or_else(corrupt)?;
 
     let Some(screen) = profile.screen else {
-        if shows == Shows::Cover {
+        if shows == (Shows::Cover { whole: false }) {
             let mut upright = image.clone();
             upright.apply_orientation(orientation);
             if upright.width() > upright.height() {
@@ -185,7 +186,8 @@ pub fn render(
     }
     let views = match shows {
         Shows::Pages(double_pages) => views(image, direction, double_pages),
-        Shows::Cover | Shows::External => vec![front(image, direction)],
+        Shows::Cover { whole: false } => vec![front(image, direction)],
+        Shows::Cover { whole: true } | Shows::External => vec![image],
     };
     views
         .into_iter()
@@ -196,13 +198,45 @@ pub fn render(
             if adjustments.crop_margins {
                 view = crop(&view, adjustments.crop_page_numbers);
             }
+            // A Capa em paisagem não ganha sobra: a biblioteca mostra o que há.
+            let page = if shows == (Shows::Cover { whole: true }) && view.width() > view.height() {
+                let (width, height) = fit((view.width(), view.height()), screen);
+                view.resize_exact(width, height, FilterType::Lanczos3)
+            } else {
+                on_screen(&view, screen, black)
+            };
             Ok(Page {
-                jpeg: encode(&on_screen(&view, screen, black)).ok_or_else(corrupt)?,
-                width: screen.0,
-                height: screen.1,
+                jpeg: encode(&page).ok_or_else(corrupt)?,
+                width: page.width(),
+                height: page.height(),
             })
         })
         .collect()
+}
+
+/// Se a imagem, já com a rotação do EXIF, é mais larga que alta. Só lê o
+/// cabeçalho; o que não abrir não conta como paisagem.
+pub fn is_landscape(data: &[u8]) -> bool {
+    let read = || {
+        let reader = ImageReader::new(Cursor::new(data))
+            .with_guessed_format()
+            .ok()?;
+        let mut decoder = reader.into_decoder().ok()?;
+        let (width, height) = decoder.dimensions();
+        let sideways = matches!(
+            decoder.orientation().ok()?,
+            Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH
+        );
+        Some(if sideways {
+            height > width
+        } else {
+            width > height
+        })
+    };
+    read().unwrap_or(false)
 }
 
 /// A frente de uma imagem. A Página dupla é a sobrecapa aberta: a frente fica

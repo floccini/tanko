@@ -911,7 +911,9 @@ impl Core {
                 return Err(Error::SourceNotFound);
             }
             let (name, data) = pages.read(found.unwrap_or(0))?;
-            page::thumbnail(&name, &data, Some(direction))
+            // Só a imagem em paisagem pede saber como é o resto do livro.
+            let whole = page::is_landscape(&data) && book::is_landscape_book(&mut pages);
+            page::thumbnail(&name, &data, (!whole).then_some(direction))
         });
         on_event(match jpeg {
             Ok(jpeg) => Event::Thumbnail {

@@ -32,6 +32,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
@@ -383,6 +384,18 @@ impl Estimate {
     }
 }
 
+/// Tudo o que muda o tamanho previsto de um EPUB.
+#[derive(PartialEq)]
+struct EstimateKey {
+    source: Source,
+    /// Um arquivo trocado no mesmo lugar é estimado de novo.
+    modified: Option<SystemTime>,
+    profile: &'static str,
+    adjustments: Adjustments,
+    direction: ReadingDirection,
+    double_pages: DoublePages,
+}
+
 /// Limite por arquivo da página. Em milhões de bytes, a leitura mais cautelosa
 /// de "200 MB".
 const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
@@ -420,6 +433,8 @@ pub struct Core {
     saving: Mutex<()>,
     /// Uma estimativa de cada vez, para uma Fila grande não ocupar a máquina.
     estimating: Mutex<()>,
+    /// As estimativas já feitas nesta sessão, para o aviso voltar na hora.
+    estimates: Mutex<Vec<(EstimateKey, u64)>>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
     /// Os Livros com busca em andamento, que a conversão espera.
@@ -504,6 +519,7 @@ impl Core {
             answered: Condvar::new(),
             saving: Mutex::default(),
             estimating: Mutex::default(),
+            estimates: Mutex::default(),
             web: None,
             searching: Mutex::default(),
             searched: Condvar::new(),
@@ -931,28 +947,66 @@ impl Core {
     }
 
     fn estimate_epub(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
-        let _one = self
-            .estimating
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
         let entry = self.queue().get(id).filter(|e| e.book.is_none()).cloned();
         let Some(entry) = entry else {
             return on_event(Event::EpubEstimate { id, estimate: None });
         };
         let settings = settings::load(&self.folders.data);
-        let options = book::Options {
-            profile: self.selected_profile(),
+        let profile = self.selected_profile();
+        let key = EstimateKey {
+            profile: profile.id,
             adjustments: settings.adjustments,
-            format: Format::Epub,
             direction: settings.reading_direction,
             double_pages: settings.double_pages,
-            skip_corrupt: true,
+            modified: entry
+                .source
+                .path()
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok(),
+            source: entry.source,
         };
-        let estimate = preview(|| book::estimate_epub(&entry.source, &options));
+        // Sem esperar a vez: quem já tem resposta não fica atrás das outras.
+        let mut bytes = self.estimated(&key);
+        if bytes.is_none() {
+            let _one = self
+                .estimating
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // O mesmo pedido pode ter sido respondido enquanto este esperava.
+            bytes = self.estimated(&key);
+            if bytes.is_none() {
+                let options = book::Options {
+                    profile,
+                    adjustments: key.adjustments,
+                    format: Format::Epub,
+                    direction: key.direction,
+                    double_pages: key.double_pages,
+                    skip_corrupt: true,
+                };
+                // Uma falha não é guardada: a próxima vez tenta de novo.
+                bytes = preview(|| book::estimate_epub(&key.source, &options)).ok();
+                if let Some(bytes) = bytes {
+                    self.estimates().push((key, bytes));
+                }
+            }
+        }
         on_event(Event::EpubEstimate {
             id,
-            estimate: estimate.ok().map(Estimate::new),
+            estimate: bytes.map(Estimate::new),
         });
+    }
+
+    fn estimated(&self, key: &EstimateKey) -> Option<u64> {
+        let estimates = self.estimates();
+        let found = estimates.iter().find(|(made, _)| made == key);
+        found.map(|&(_, bytes)| bytes)
+    }
+
+    fn estimates(&self) -> MutexGuard<'_, Vec<(EstimateKey, u64)>> {
+        self.estimates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn restore(&self, on_event: &mut dyn FnMut(Event)) {

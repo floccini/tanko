@@ -5,8 +5,8 @@ mod support;
 
 use std::{fs, path::PathBuf};
 
-use support::{Sandbox, add, convert_queue, jpeg, run};
-use tanko_core::{Command, Core, Error, Event, Format, SendToKindle};
+use support::{Sandbox, add, convert_answering, convert_queue, jpeg, run};
+use tanko_core::{Choice, Command, Core, Error, Event, Format, SendToKindle};
 
 fn book(sandbox: &Sandbox, name: &str) -> PathBuf {
     sandbox.cbz(name, &[("1.jpg", jpeg(10))])
@@ -116,7 +116,7 @@ fn an_interrupted_book_waits_again_and_leaves_no_partial_files() {
     let job = sandbox.work().join("job-1-2-3");
     fs::create_dir_all(&job).unwrap();
     fs::write(job.join("livro.epub"), b"pela metade").unwrap();
-    fs::write(sandbox.books().join("a.mobi.tanko-tmp"), b"pela metade").unwrap();
+    fs::write(sandbox.books().join(".tanko-1-0.tmp"), b"pela metade").unwrap();
     fs::write(sandbox.books().join("do usuario.tmp"), b"nao e nosso").unwrap();
 
     let (core, events) = reopen(&sandbox);
@@ -376,4 +376,37 @@ fn a_finished_epub_still_offers_send_to_kindle_after_reopening() {
             send_to_kindle: Some(SendToKindle::Accepted),
         })
     );
+}
+
+#[test]
+fn a_skipped_book_is_still_waiting_after_reopening() {
+    let sandbox = Sandbox::new();
+    let source = book(&sandbox, "a.cbz");
+    let core = sandbox.core();
+    add(&core, &[&source]);
+    convert_queue(&core);
+    run(&core, Command::ClearDone);
+    add(&core, &[&source]);
+    convert_answering(&core, |_| (Choice::Skip, false));
+
+    assert_eq!(reopen(&sandbox).1, [added(2, &source, "a")]);
+}
+
+#[test]
+fn a_partial_copy_in_the_chosen_folder_is_removed_too() {
+    let sandbox = Sandbox::new();
+    let chosen = sandbox.dir.path().join("escolhida");
+    fs::create_dir_all(&chosen).unwrap();
+    run(
+        &sandbox.core(),
+        Command::SetDestination {
+            folder: Some(chosen.clone()),
+        },
+    );
+    fs::write(chosen.join(".tanko-1-0.tmp"), b"pela metade").unwrap();
+    fs::write(chosen.join("do usuario.tmp"), b"nao e nosso").unwrap();
+
+    reopen(&sandbox);
+
+    assert_eq!(Sandbox::files_in(&chosen), ["do usuario.tmp"]);
 }

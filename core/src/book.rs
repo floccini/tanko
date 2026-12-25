@@ -4,39 +4,32 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
-    io::{BufWriter, Cursor},
+    io::BufWriter,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
-
 use crate::{
-    Error, Folders, Format,
+    Choice, Error, Folders, Format,
     converter::Converter,
+    destination::{self, Destination},
     epub::EpubWriter,
+    page,
+    profile::{self, Profile},
     source::{Pages, Source},
 };
 
-const JPEG_QUALITY: u8 = 92;
-
-/// Fim do nome de um Livro ainda sendo copiado para o destino. É só nosso, para
-/// que a sobra de uma interrupção possa ser apagada sem risco.
-const PARTIAL: &str = ".tanko-tmp";
-
-/// Apaga o que uma conversão interrompida deixou pelo caminho.
-pub fn remove_leftovers(folders: &Folders) {
-    let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
-    for entry in entries(&folders.work) {
+/// Apaga o que uma conversão interrompida deixou pelo caminho: a área de
+/// trabalho e as cópias pela metade nas pastas de destino.
+pub fn remove_leftovers(work: &Path, destinations: &[&Path]) {
+    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with("job-") {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
-    for entry in entries(&folders.books) {
-        if entry.file_name().to_string_lossy().ends_with(PARTIAL) {
-            let _ = fs::remove_file(entry.path());
-        }
+    for dir in destinations {
+        destination::remove_temporaries(dir);
     }
 }
 
@@ -62,84 +55,40 @@ impl Drop for WorkDir {
     }
 }
 
-/// Devolve o JPEG da Página e o seu tamanho. JPEG entra intacto; os outros
-/// tipos são convertidos. A imagem é decodificada inteira para que um arquivo
-/// corrompido não vire um Livro quebrado.
-fn to_jpeg(name: &str, data: Vec<u8>) -> Result<(Vec<u8>, u32, u32), Error> {
-    let corrupt = || Error::CorruptImage {
-        name: name.to_string(),
-    };
-    let reader = ImageReader::new(Cursor::new(&data))
-        .with_guessed_format()
-        .map_err(|_| corrupt())?;
-    let format = reader.format();
-    let image = reader.decode().map_err(|_| corrupt())?;
-    let (width, height) = (image.width(), image.height());
-    if format == Some(ImageFormat::Jpeg) {
-        return Ok((data, width, height));
-    }
-    // JPEG não tem transparência: o que era transparente fica branco.
-    let rgb = if image.color().has_alpha() {
-        let mut rgba = image.to_rgba8();
-        for pixel in rgba.pixels_mut() {
-            let alpha = u16::from(pixel[3]);
-            for channel in 0..3 {
-                pixel[channel] =
-                    ((u16::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-            }
-        }
-        image::DynamicImage::ImageRgba8(rgba).to_rgb8().into()
-    } else if image.color().has_color() {
-        image::DynamicImage::from(image.to_rgb8())
-    } else {
-        image::DynamicImage::from(image.to_luma8())
-    };
-    let mut jpeg = Vec::new();
-    rgb.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY))
-        .map_err(|_| corrupt())?;
-    Ok((jpeg, width, height))
-}
-
-/// Primeiro nome livre: "Título.mobi", "Título (2).mobi"... Nada é sobrescrito;
-/// a escolha do usuário em caso de conflito é da issue #15.
-fn free_path(dir: &Path, title: &str, extension: &str) -> PathBuf {
-    let mut path = dir.join(format!("{title}.{extension}"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{title} ({n}).{extension}"));
-        n += 1;
-    }
-    path
-}
-
-/// Grava como temporário na própria pasta de destino e renomeia só no fim.
-fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<PathBuf, Error> {
-    fs::create_dir_all(dir).map_err(Error::write)?;
-    let partial = dir.join(format!("{title}.{extension}{PARTIAL}"));
-    let path = free_path(dir, title, extension);
-    let result = fs::copy(built, &partial).and_then(|_| fs::rename(&partial, &path));
-    if let Err(error) = result {
-        let _ = fs::remove_file(&partial);
-        return Err(Error::write(error));
-    }
-    Ok(path)
-}
-
+#[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
+    destination: &Destination,
     source: &Source,
+    profile: &Profile,
     format: Format,
     on_progress: &mut dyn FnMut(usize, usize),
-) -> Result<PathBuf, Error> {
+    ask: &mut dyn FnMut(&Path) -> Choice,
+) -> Result<Option<PathBuf>, Error> {
     let mut pages = Pages::open(source)?;
     let title = source.title();
 
+    // Pergunta antes de converter, para "pular" não custar a conversão.
+    destination.prepare()?;
+    let name = destination::file_name(&title);
+    let target = destination
+        .dir
+        .join(format!("{name}.{}", format.extension()));
+    let choice = target.exists().then(|| ask(&target));
+    if choice == Some(Choice::Skip) {
+        return Ok(None);
+    }
+
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
-    let mut epub = EpubWriter::new(BufWriter::new(
-        File::create(&epub_path).map_err(Error::write)?,
-    ))?;
+    // No "Original" as imagens ficam como são, e o Livro declara a tela padrão.
+    let screen = profile
+        .screen
+        .or(profile::default().screen)
+        .expect("o Perfil padrão tem tela");
+    let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
+    let mut epub = EpubWriter::new(out, screen)?;
     // Um passo por Página e um para gravar o Livro.
     let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
@@ -153,7 +102,11 @@ pub fn make(
             epub.chapter(&chapter);
         }
         let (name, data) = pages.read(page)?;
-        let (jpeg, width, height) = to_jpeg(&name, data)?;
+        let page::Page {
+            jpeg,
+            width,
+            height,
+        } = page::render(&name, data, profile)?;
         jpeg.hash(&mut hash);
         epub.page(&jpeg, width, height)?;
         on_progress(page + 1, total);
@@ -168,7 +121,9 @@ pub fn make(
         converter.convert(&epub_path, &built, format == Format::Azw3)?;
         built
     };
-    let path = publish(&built, &folders.books, &title, format.extension())?;
-    on_progress(total, total);
+    let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
+    if path.is_some() {
+        on_progress(total, total);
+    }
     Ok(path)
 }

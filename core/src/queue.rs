@@ -130,11 +130,13 @@ impl Queue {
         Some(entry.clone())
     }
 
-    pub fn finish(&mut self, id: BookId, result: &Result<Done, Error>) {
+    pub fn finish(&mut self, id: BookId, result: &Result<Option<Done>, Error>) {
         self.current = None;
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            entry.book = result.as_ref().ok().map(|done| done.book.clone());
-            entry.send_to_kindle = result.as_ref().ok().and_then(|done| done.send_to_kindle);
+            // Pulado não fica pronto nem falha: continua esperando.
+            let done = result.as_ref().ok().and_then(Option::as_ref);
+            entry.book = done.map(|done| done.book.clone());
+            entry.send_to_kindle = done.and_then(|done| done.send_to_kindle);
             entry.error = result.as_ref().err().cloned();
         }
     }

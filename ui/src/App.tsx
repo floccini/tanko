@@ -8,15 +8,22 @@ import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, showBook, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { ConflictDialog } from "./ConflictDialog";
+import {
+  execute,
+  showBook,
+  type Choice,
+  type CoreCommand,
+  type CoreEvent,
+  type Format,
+} from "./core";
 import { DoneBooks } from "./DoneBooks";
+import { errorText } from "./errors";
+import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
+import { primary, quiet } from "./styles";
 
-const button =
-  "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
-const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
-const quiet = `${button} border border-line bg-raised hover:border-muted`;
 const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
@@ -24,13 +31,19 @@ export function App() {
   const [converting, setConverting] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
-  const [summary, setSummary] = useState({ done: 0, failed: 0 });
+  const [summary, setSummary] = useState({ done: 0, failed: 0, skipped: 0 });
   const [dragging, setDragging] = useState(false);
   // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
   const busy = useRef(false);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
+  const [saving, setSaving] = useState(false);
   // Vazio até o núcleo dizer qual foi a última escolha.
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
+
+  const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
+  const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
@@ -38,17 +51,32 @@ export function App() {
 
   const receive = useCallback(
     (event: CoreEvent) => {
-      if (event.type === "settings") {
-        setChosenFormat(event.settings.format);
-        setFormatNotSaved(false);
-      } else if (event.type === "settingsNotSaved") {
-        setFormatNotSaved(true);
-      } else if (event.type === "notSaved") {
-        notice(texts.notSaved);
-      } else if (event.type === "savedDataDamaged") {
-        notice(texts.damaged);
-      } else {
-        dispatch(event);
+      switch (event.type) {
+        case "notSaved":
+          notice(texts.notSaved);
+          break;
+        case "savedDataDamaged":
+          notice(texts.damaged);
+          break;
+        case "conflict":
+          setConflict(event);
+          break;
+        case "settings":
+          setChosenFormat(event.settings.format);
+          setFormatNotSaved(false);
+          setDestination({ folder: event.folder, custom: event.settings.destination !== null });
+          break;
+        case "settingsNotSaved":
+          setFormatNotSaved(true);
+          break;
+        case "profiles":
+          setProfiles({ list: event.profiles, selected: event.selected });
+          break;
+        case "rejected":
+          setBroken(errorText(event.error));
+          break;
+        default:
+          dispatch(event);
       }
     },
     [notice],
@@ -63,7 +91,7 @@ export function App() {
           receive(event);
         });
       } catch (error) {
-        setBroken(String(error));
+        setBroken(`${texts.errors.unexpected()} ${String(error)}`);
       }
     },
     [receive],
@@ -108,11 +136,20 @@ export function App() {
 
   useEffect(() => {
     void send({ type: "loadSettings" });
+    void send({ type: "listProfiles" });
   }, [send]);
 
   function chooseFormat(chosen: Format) {
     setChosenFormat(chosen);
     void send({ type: "setFormat", format: chosen });
+  }
+
+  async function changeProfile(id: string) {
+    // Mostra a escolha já; o núcleo responde com o que ficou gravado.
+    setProfiles((current) => current && { ...current, selected: id });
+    setSaving(true);
+    await send({ type: "selectProfile", id });
+    setSaving(false);
   }
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
@@ -130,15 +167,27 @@ export function App() {
     if (path) add([path]);
   }
 
+  async function chooseDestination() {
+    const folder = await open({ title: texts.destinationDialogTitle, directory: true });
+    if (folder) await send({ type: "setDestination", folder });
+  }
+
+  function resolve(choice: Choice, applyToAll: boolean) {
+    if (!conflict) return;
+    setConflict(null);
+    void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
+  }
+
   async function start() {
     if (!format) return;
-    const run = { done: 0, failed: 0 };
+    const run = { done: 0, failed: 0, skipped: 0 };
     busy.current = true;
     setConverting(true);
     setSummary(run);
     await send({ type: "convertQueue", format }, (event) => {
       if (event.type === "completed") run.done += 1;
       if (event.type === "failed") run.failed += 1;
+      if (event.type === "skipped") run.skipped += 1;
     });
     busy.current = false;
     setConverting(false);
@@ -168,14 +217,14 @@ export function App() {
     />
   );
 
-  // Os que falharam ficam na Fila e podem ser tentados de novo.
+  // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
   const pending = books.filter((b) => b.state.step !== "done");
   const finished = books.filter((b) => b.state.step === "done");
 
   return (
-    <main className="flex h-full flex-col gap-4 p-6">
+    <main className="flex h-full flex-col gap-4 overflow-auto p-6">
       <section
-        className={`flex min-h-44 flex-1 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+        className={`flex min-h-44 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
           dragging ? "border-accent" : "border-line"
         }`}
       >
@@ -214,7 +263,7 @@ export function App() {
       </section>
 
       {finished.length > 0 && (
-        <div className="flex max-h-1/2 min-h-7 flex-col">
+        <div className="flex max-h-64 shrink-0 flex-col">
           <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
             {finished.map(row)}
           </DoneBooks>
@@ -222,18 +271,14 @@ export function App() {
       )}
 
       <div aria-live="polite" className="text-sm empty:hidden">
-        {broken !== null && (
-          <p className="text-danger select-text">
-            {texts.errors.unexpected()} {broken}
-          </p>
-        )}
+        {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
         {notices.map((text) => (
           <p key={text} className="text-danger">
             {text}
           </p>
         ))}
-        {!converting && summary.done + summary.failed > 0 && (
-          <p>{texts.summary(summary.done, summary.failed)}</p>
+        {!converting && summary.done + summary.failed + summary.skipped > 0 && (
+          <p>{texts.summary(summary.done, summary.failed, summary.skipped)}</p>
         )}
       </div>
 
@@ -269,16 +314,40 @@ export function App() {
         </div>
       )}
 
-      <footer className="flex items-center justify-between gap-4">
-        <p className="text-sm text-muted">{texts.destination}</p>
-        <Button
-          className={primary}
-          disabled={!format || pending.length === 0 || converting}
-          onClick={start}
-        >
-          {converting ? texts.converting : texts.convert}
-        </Button>
+      <footer className="flex flex-col gap-3">
+        {destination && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p className="min-w-0 flex-1 truncate text-muted" title={destination.folder}>
+              {texts.destination} <span className="select-text">{destination.folder}</span>
+            </p>
+            {destination.custom && (
+              <Button
+                className={quiet}
+                disabled={converting}
+                onClick={() => void send({ type: "setDestination", folder: null })}
+              >
+                {texts.defaultFolder}
+              </Button>
+            )}
+            <Button className={quiet} disabled={converting} onClick={chooseDestination}>
+              {texts.changeFolder}
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          {profiles && (
+            <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          <Button
+            className={`${primary} ml-auto`}
+            disabled={!format || pending.length === 0 || converting || saving}
+            onClick={start}
+          >
+            {converting ? texts.converting : texts.convert}
+          </Button>
+        </div>
       </footer>
+      {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>
   );
 }

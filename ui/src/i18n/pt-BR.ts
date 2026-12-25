@@ -62,6 +62,7 @@ export const texts = {
     name: "Procurar autor e capa na internet",
     help: "Envia só o nome da série ao AniList e ao MangaDex, de onde vêm os dados e as capas.",
   },
+  searchingCover: "Procurando a capa…",
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",

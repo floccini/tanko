@@ -2,9 +2,9 @@
 //! nomes internos, então nenhum caminho do arquivo chega ao disco.
 
 use std::{
-    fs::File,
-    io::{BufReader, Read},
-    path::Path,
+    fs::{self, File},
+    io::{self, BufReader, Read},
+    path::{Path, PathBuf},
 };
 
 use zip::{ZipArchive, result::ZipError};
@@ -14,10 +14,72 @@ use crate::{Error, natural};
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 
-pub struct Cbz {
-    zip: ZipArchive<BufReader<File>>,
-    /// Imagens em ordem de leitura.
-    images: Vec<(usize, String)>,
+/// O que o usuário entrega para virar um Livro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Um CBZ, um ZIP, uma pasta ou uma imagem.
+    Path(PathBuf),
+    /// Imagens soltas juntas em um mesmo gesto.
+    Images(Vec<PathBuf>),
+}
+
+impl Source {
+    /// Separa em Fontes o que veio em um mesmo gesto (arraste ou seleção): as
+    /// imagens soltas formam uma só, e cada arquivo ou pasta é a sua. O lixo do
+    /// sistema que vier junto é ignorado.
+    pub fn group(paths: Vec<PathBuf>) -> Vec<Source> {
+        let mut sources = Vec::new();
+        let mut images = Vec::new();
+        let mut images_at = 0;
+        let mut junk = Vec::new();
+        for path in paths {
+            let name = file_name(&path);
+            if path.is_dir() {
+                sources.push(Source::Path(path));
+            } else if is_junk(&name) {
+                junk.push(Source::Path(path));
+            } else if matches!(kind(&name), Kind::Image | Kind::UnsupportedImage) {
+                if images.is_empty() {
+                    images_at = sources.len();
+                }
+                images.push(path);
+            } else {
+                sources.push(Source::Path(path));
+            }
+        }
+        if !images.is_empty() {
+            sources.insert(images_at, Source::Images(images));
+        }
+        // Só lixo: devolve para que a recusa seja explicada.
+        if sources.is_empty() { junk } else { sources }
+    }
+
+    /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
+    pub fn path(&self) -> &Path {
+        match self {
+            Source::Path(path) => path,
+            // `group` nunca forma uma Fonte sem imagens.
+            Source::Images(paths) => &paths[0],
+        }
+    }
+
+    /// O título do Livro, tirado do nome da Fonte. Várias imagens soltas levam
+    /// o nome da pasta onde estão.
+    pub fn title(&self) -> String {
+        let name = |name: Option<&std::ffi::OsStr>| name.map(|n| n.to_string_lossy().into_owned());
+        let title = match self {
+            Source::Path(path) if path.is_dir() => name(path.file_name()),
+            Source::Path(path) => name(path.file_stem()),
+            Source::Images(paths) => {
+                let parent = match paths.as_slice() {
+                    [_] | [] => None,
+                    [first, ..] => name(first.parent().and_then(Path::file_name)),
+                };
+                parent.or_else(|| name(paths.first().and_then(|p| p.file_stem())))
+            }
+        };
+        title.unwrap_or_else(|| "Livro".into())
+    }
 }
 
 enum Kind {
@@ -27,14 +89,6 @@ enum Kind {
 }
 
 fn kind(name: &str) -> Kind {
-    let parts: Vec<&str> = name.split(['/', '\\']).collect();
-    // Lixo do sistema: metadados do macOS e arquivos ocultos.
-    if parts
-        .iter()
-        .any(|p| *p == "__MACOSX" || (p.starts_with('.') && *p != "." && *p != ".."))
-    {
-        return Kind::Other;
-    }
     let extension = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -47,61 +101,216 @@ fn kind(name: &str) -> Kind {
     }
 }
 
-impl Cbz {
-    pub fn open(path: &Path) -> Result<Self, Error> {
-        if !path.exists() {
-            return Err(Error::SourceNotFound);
-        }
-        let is_cbz = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cbz"));
-        if !is_cbz || !path.is_file() {
-            return Err(Error::UnsupportedSource);
-        }
-        let file = File::open(path).map_err(Error::unreadable)?;
-        let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
+/// Metadados do macOS e arquivos ocultos, dentro de um caminho da Fonte.
+fn is_hidden(part: &str) -> bool {
+    part == "__MACOSX" || part.starts_with('.')
+}
 
+/// Arquivos que acompanham imagens sem serem o conteúdo de ninguém.
+fn is_junk(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    is_hidden(&name)
+        || matches!(name.as_str(), "thumbs.db" | "desktop.ini")
+        || [".txt", ".nfo", ".xml", ".url", ".sfv"]
+            .iter()
+            .any(|end| name.ends_with(end))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+enum Origin {
+    Entry(usize),
+    File(PathBuf),
+}
+
+struct Image {
+    /// Caminho dentro da Fonte, separado por `/`.
+    name: String,
+    origin: Origin,
+}
+
+/// As imagens de uma Fonte, em ordem de leitura.
+pub struct Pages {
+    zip: Option<ZipArchive<BufReader<File>>>,
+    images: Vec<Image>,
+    /// Quantas pastas do começo do caminho são comuns a todas as imagens.
+    wrapper: usize,
+}
+
+impl Pages {
+    pub fn open(source: &Source) -> Result<Self, Error> {
+        match source {
+            Source::Images(paths) => Self::files(paths),
+            Source::Path(path) => {
+                if !path.exists() {
+                    return Err(Error::SourceNotFound);
+                }
+                if path.is_dir() {
+                    let mut images = Vec::new();
+                    walk(path, "", &mut images)?;
+                    return Self::new(None, images);
+                }
+                let extension = path.extension().and_then(|e| e.to_str());
+                match extension.map(str::to_ascii_lowercase).as_deref() {
+                    Some("cbz" | "zip") => Self::archive(path),
+                    _ => Self::files(std::slice::from_ref(path)),
+                }
+            }
+        }
+    }
+
+    fn new(
+        zip: Option<ZipArchive<BufReader<File>>>,
+        mut images: Vec<Image>,
+    ) -> Result<Self, Error> {
+        if images.is_empty() {
+            return Err(Error::NoImages);
+        }
+        images.sort_by(|a, b| natural::compare_paths(&a.name, &b.name));
+        // Uma pasta que embrulha tudo não é um Capítulo.
+        let folders = |image: &Image| {
+            let mut parts: Vec<String> = image.name.split('/').map(String::from).collect();
+            parts.pop();
+            parts
+        };
+        let mut common = folders(&images[0]);
+        for image in &images[1..] {
+            let same = common
+                .iter()
+                .zip(folders(image))
+                .take_while(|(a, b)| *a == b)
+                .count();
+            common.truncate(same);
+        }
+        Ok(Self {
+            zip,
+            wrapper: common.len(),
+            images,
+        })
+    }
+
+    fn files(paths: &[PathBuf]) -> Result<Self, Error> {
+        let mut images = Vec::new();
+        for path in paths {
+            if !path.exists() {
+                return Err(Error::SourceNotFound);
+            }
+            let name = file_name(path);
+            match kind(&name) {
+                Kind::Image if path.is_file() => images.push(Image {
+                    name,
+                    origin: Origin::File(path.clone()),
+                }),
+                Kind::UnsupportedImage => return Err(Error::UnsupportedImage { name }),
+                _ => return Err(Error::UnsupportedSource),
+            }
+        }
+        Self::new(None, images)
+    }
+
+    fn archive(path: &Path) -> Result<Self, Error> {
+        let file = File::open(path).map_err(Error::unreadable)?;
+        if file.metadata().map_err(Error::unreadable)?.len() == 0 {
+            return Err(Error::NoImages);
+        }
+        let mut zip = ZipArchive::new(BufReader::new(file)).map_err(Error::unreadable)?;
         let mut images = Vec::new();
         for index in 0..zip.len() {
             let entry = zip.by_index_raw(index).map_err(Error::unreadable)?;
             if entry.is_dir() {
                 continue;
             }
-            let name = entry.name().map_err(Error::unreadable)?.into_owned();
+            let raw = entry.name().map_err(Error::unreadable)?.into_owned();
+            let parts: Vec<&str> = raw
+                .split(['/', '\\'])
+                .filter(|p| !matches!(*p, "" | "." | ".."))
+                .collect();
+            if parts.iter().any(|p| is_hidden(p)) {
+                continue;
+            }
+            let name = parts.join("/");
             match kind(&name) {
                 Kind::Image if entry.encrypted() => return Err(Error::PasswordProtected),
-                Kind::Image => images.push((index, name)),
+                Kind::Image => images.push(Image {
+                    name,
+                    origin: Origin::Entry(index),
+                }),
                 Kind::UnsupportedImage => return Err(Error::UnsupportedImage { name }),
                 Kind::Other => {}
             }
         }
-        if images.is_empty() {
-            return Err(Error::NoImages);
-        }
-        images.sort_by(|a, b| natural::compare_paths(&a.1, &b.1));
-        Ok(Self { zip, images })
+        Self::new(Some(zip), images)
     }
 
     pub fn len(&self) -> usize {
         self.images.len()
     }
 
+    /// O Capítulo da imagem na posição `page`: as pastas onde ela está.
+    pub fn chapter(&self, page: usize) -> Option<String> {
+        let parts: Vec<&str> = self.images[page].name.split('/').collect();
+        let folders = &parts[self.wrapper..parts.len() - 1];
+        (!folders.is_empty()).then(|| folders.join(" / "))
+    }
+
     /// Nome e bytes da imagem na posição `page` da ordem de leitura.
     pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
-        let (index, name) = self.images[page].clone();
+        let Image { name, origin } = &self.images[page];
+        let name = name.clone();
         let corrupt = || Error::corrupt(&name);
-        let entry = self.zip.by_index(index).map_err(|error| match error {
-            ZipError::Io(error) => Error::unreadable(error),
-            _ => corrupt(),
-        })?;
-        let mut data = Vec::new();
-        entry
-            .take(MAX_IMAGE_BYTES + 1)
-            .read_to_end(&mut data)
-            .map_err(|_| corrupt())?;
+        let data = match origin {
+            // Um arquivo que não abre é uma imagem com defeito, não a Fonte toda.
+            Origin::File(path) => File::open(path)
+                .and_then(read_limited)
+                .map_err(|_| corrupt())?,
+            Origin::Entry(index) => {
+                let zip = self.zip.as_mut().ok_or_else(corrupt)?;
+                let entry = zip.by_index(*index).map_err(|error| match error {
+                    ZipError::Io(error) => Error::unreadable(error),
+                    _ => corrupt(),
+                })?;
+                read_limited(entry).map_err(|_| corrupt())?
+            }
+        };
         if data.len() as u64 > MAX_IMAGE_BYTES {
             return Err(corrupt());
         }
         Ok((name, data))
     }
+}
+
+fn read_limited(input: impl Read) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    input.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+/// Junta as imagens de uma pasta e das subpastas. Atalhos para pastas não são
+/// seguidos, para não dar voltas.
+fn walk(dir: &Path, prefix: &str, images: &mut Vec<Image>) -> Result<(), Error> {
+    for entry in fs::read_dir(dir).map_err(Error::unreadable)? {
+        let entry = entry.map_err(Error::unreadable)?;
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if is_hidden(&file) {
+            continue;
+        }
+        let path = entry.path();
+        let name = format!("{prefix}{file}");
+        if entry.file_type().map_err(Error::unreadable)?.is_dir() {
+            walk(&path, &format!("{name}/"), images)?;
+        } else if path.is_file() {
+            match kind(&file) {
+                Kind::Image => images.push(Image {
+                    name,
+                    origin: Origin::File(path),
+                }),
+                Kind::UnsupportedImage => return Err(Error::UnsupportedImage { name }),
+                Kind::Other => {}
+            }
+        }
+    }
+    Ok(())
 }

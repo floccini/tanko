@@ -1,6 +1,7 @@
 //! De uma Fonte a um Livro gravado.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::{BufWriter, Cursor},
@@ -11,7 +12,12 @@ use std::{
 
 use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
 
-use crate::{Error, Folders, converter::Converter, epub::EpubWriter, source::Cbz};
+use crate::{
+    Error, Folders, Format,
+    converter::Converter,
+    epub::EpubWriter,
+    source::{Pages, Source},
+};
 
 const JPEG_QUALITY: u8 = 92;
 
@@ -122,13 +128,6 @@ fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<Pat
     Ok(path)
 }
 
-/// O título de um Livro: o nome da Fonte, sem a extensão.
-pub fn title(source: &Path) -> String {
-    source
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
-}
-
 /// Um Livro gravado.
 pub struct Made {
     pub path: PathBuf,
@@ -141,12 +140,13 @@ pub struct Made {
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
-    source: &Path,
+    source: &Source,
+    format: Format,
     skip_corrupt: bool,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Made, Error> {
-    let mut cbz = Cbz::open(source)?;
-    let title = title(source);
+    let mut pages = Pages::open(source)?;
+    let title = source.title();
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -154,14 +154,25 @@ pub fn make(
         File::create(&epub_path).map_err(Error::write)?,
     ))?;
     // Um passo por Página e um para gravar o Livro.
-    let total = cbz.len() + 1;
+    let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     // Segue até o fim para o usuário saber de todas as imagens de uma vez.
     let mut missing = Vec::new();
-    for page in 0..cbz.len() {
-        match cbz.read(page).and_then(|(name, data)| to_jpeg(&name, data)) {
+    let mut chapters = HashSet::new();
+    for page in 0..pages.len() {
+        match pages
+            .read(page)
+            .and_then(|(name, data)| to_jpeg(&name, data))
+        {
             Ok((jpeg, width, height)) => {
+                // Só aqui, para o Capítulo apontar para uma Página que existe.
+                if let Some(chapter) = pages.chapter(page)
+                    && chapters.insert(chapter.clone())
+                {
+                    chapter.hash(&mut hash);
+                    epub.chapter(&chapter);
+                }
                 jpeg.hash(&mut hash);
                 epub.page(&jpeg, width, height)?;
             }
@@ -170,7 +181,7 @@ pub fn make(
         }
         on_progress(page + 1, total);
     }
-    if missing.len() == cbz.len() {
+    if missing.len() == pages.len() {
         return Err(Error::NoReadableImages { names: missing });
     }
     if !skip_corrupt && !missing.is_empty() {
@@ -178,9 +189,15 @@ pub fn make(
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
-    let built = work.0.join(format!("livro.{}", converter.extension()));
-    converter.convert(&epub_path, &built)?;
-    let path = publish(&built, &folders.books, &title, converter.extension())?;
+    // O EPUB é o próprio Livro; os outros Formatos saem dele.
+    let built = if format == Format::Epub {
+        epub_path
+    } else {
+        let built = work.0.join(format!("livro.{}", format.extension()));
+        converter.convert(&epub_path, &built, format == Format::Azw3)?;
+        built
+    };
+    let path = publish(&built, &folders.books, &title, format.extension())?;
     on_progress(total, total);
     Ok(Made { path, missing })
 }

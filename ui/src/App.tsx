@@ -1,11 +1,13 @@
 import { Button } from "@base-ui/react/button";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, type CoreCommand } from "./core";
+import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
 
@@ -13,6 +15,7 @@ const button =
   "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
 const quiet = `${button} border border-line bg-raised hover:border-muted`;
+const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -22,15 +25,32 @@ export function App() {
   const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // Vazio até o núcleo dizer qual foi a última escolha.
+  const [format, setChosenFormat] = useState<Format | null>(null);
+  const [formatNotSaved, setFormatNotSaved] = useState(false);
 
-  const send = useCallback(async (command: CoreCommand) => {
-    setBroken(null);
-    try {
-      await execute(command, dispatch);
-    } catch (error) {
-      setBroken(String(error));
+  const receive = useCallback((event: CoreEvent) => {
+    if (event.type === "settings") {
+      setChosenFormat(event.settings.format);
+      setFormatNotSaved(false);
+    } else if (event.type === "settingsNotSaved") {
+      setFormatNotSaved(true);
+    } else {
+      dispatch(event);
     }
   }, []);
+
+  const send = useCallback(
+    async (command: CoreCommand) => {
+      setBroken(null);
+      try {
+        await execute(command, receive);
+      } catch (error) {
+        setBroken(String(error));
+      }
+    },
+    [receive],
+  );
 
   const add = useCallback(
     (sources: string[]) => {
@@ -47,13 +67,30 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, [add]);
 
-  async function choose() {
+  useEffect(() => {
+    void send({ type: "loadSettings" });
+  }, [send]);
+
+  function chooseFormat(chosen: Format) {
+    setChosenFormat(chosen);
+    void send({ type: "setFormat", format: chosen });
+  }
+
+  // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
+  async function chooseFiles() {
     const paths = await open({
-      title: texts.dialogTitle,
+      title: texts.filesDialogTitle,
       multiple: true,
-      filters: [{ name: texts.dialogFilter, extensions: ["cbz"] }],
+      filters: [
+        { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
+      ],
     });
     if (paths) add(paths);
+  }
+
+  async function chooseFolder() {
+    const path = await open({ title: texts.folderDialogTitle, directory: true });
+    if (path) add([path]);
   }
 
   async function convert(command: CoreCommand) {
@@ -80,17 +117,27 @@ export function App() {
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
             <p className="text-sm text-muted">{texts.dropHint}</p>
-            <Button className={quiet} onClick={choose}>
-              {texts.choose}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button className={quiet} onClick={chooseFiles}>
+                {texts.chooseFiles}
+              </Button>
+              <Button className={quiet} onClick={chooseFolder}>
+                {texts.chooseFolder}
+              </Button>
+            </div>
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="font-semibold">{texts.queue(books.length)}</h1>
-              <Button className={quiet} onClick={choose}>
-                {texts.chooseMore}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button className={quiet} onClick={chooseFiles}>
+                  {texts.addFiles}
+                </Button>
+                <Button className={quiet} onClick={chooseFolder}>
+                  {texts.addFolder}
+                </Button>
+              </div>
             </div>
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
               {books.map((book) => (
@@ -98,7 +145,9 @@ export function App() {
                   key={book.id}
                   book={book}
                   onRemove={() => void send({ type: "remove", id: book.id })}
-                  onConvertAnyway={() => void convert({ type: "convertAnyway", id: book.id })}
+                  onConvertAnyway={() =>
+                    format && void convert({ type: "convertAnyway", id: book.id, format })
+                  }
                 />
               ))}
             </ul>
@@ -115,9 +164,45 @@ export function App() {
         {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
 
+      {format && (
+        <div>
+          <div className="flex items-center gap-3">
+            <span id="format-label" className="text-sm font-medium">
+              {texts.formatLabel}
+            </span>
+            <RadioGroup
+              aria-labelledby="format-label"
+              aria-describedby="format-help"
+              className="flex gap-1 rounded-lg border border-line p-1"
+              value={format}
+              onValueChange={(value) => chooseFormat(value as Format)}
+              disabled={converting}
+            >
+              {formats.map((option) => (
+                <Radio.Root
+                  key={option}
+                  value={option}
+                  className="cursor-pointer rounded-md px-3 py-1 text-sm text-muted hover:text-ink data-[checked]:bg-raised data-[checked]:font-semibold data-[checked]:text-ink data-[checked]:shadow-sm data-[disabled]:cursor-default data-[disabled]:opacity-50"
+                >
+                  {texts.formats[option].name}
+                </Radio.Root>
+              ))}
+            </RadioGroup>
+          </div>
+          <p id="format-help" className="mt-1 text-sm text-muted">
+            {texts.formats[format].help}
+          </p>
+          {formatNotSaved && <p className="text-sm text-danger">{texts.formatNotSaved}</p>}
+        </div>
+      )}
+
       <footer className="flex items-center justify-between gap-4">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={pending === 0 || converting} onClick={() => void convert({ type: "convertQueue" })}>
+        <Button
+          className={primary}
+          disabled={!format || pending === 0 || converting}
+          onClick={() => format && void convert({ type: "convertQueue", format })}
+        >
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>

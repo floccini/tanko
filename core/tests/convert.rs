@@ -1,10 +1,10 @@
 mod support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
-use support::{Sandbox, image, jpeg, read_mobi, without_density};
-use tanko_core::{Error, Event};
+use support::{Sandbox, add, image, jpeg, read_azw3, read_epub, read_mobi, without_density};
+use tanko_core::{Command, Error, Event, Format, SendToKindle, Settings};
 
 /// O JPEG de [`jpeg`] como ele deve aparecer no Livro.
 fn page(shade: u8) -> Vec<u8> {
@@ -137,6 +137,7 @@ fn progress_is_reported_until_completion() {
             Event::Completed {
                 id: 1,
                 book: path,
+                send_to_kindle: None,
                 missing: vec![]
             },
         ]
@@ -234,4 +235,267 @@ fn a_source_that_cannot_become_a_book_says_why_and_leaves_nothing() {
     );
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());
     assert!(Sandbox::files_in(&sandbox.work()).is_empty());
+}
+
+/// Os nomes dos Capítulos e onde começam.
+fn chapters(list: &[(&str, usize)]) -> Vec<(String, usize)> {
+    list.iter().map(|(l, p)| (l.to_string(), *p)).collect()
+}
+
+#[test]
+fn a_zip_becomes_a_book() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("Vol 3.zip", &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(90))]);
+
+    let path = book(&sandbox.convert(&source));
+
+    assert_eq!(path, sandbox.books().join("Vol 3.mobi"));
+    let mobi = read_mobi(&path);
+    assert_eq!(mobi.pages, [page(10), page(90)]);
+    assert_eq!(mobi.chapters, chapters(&[("Vol 3", 0)]));
+}
+
+#[test]
+fn subfolders_of_an_archive_become_chapters_in_natural_order() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz(
+        "serie.zip",
+        &[
+            ("Série/Cap 10/1.jpg", jpeg(200)),
+            ("Série/Cap 2/1.jpg", jpeg(50)),
+            ("Série/Cap 2/2.jpg", jpeg(100)),
+            ("Série/Cap 2/extras & cia/1.jpg", jpeg(150)),
+        ],
+    );
+
+    let mobi = read_mobi(&book(&sandbox.convert(&source)));
+
+    assert_eq!(mobi.pages, [page(50), page(100), page(150), page(200)]);
+    assert_eq!(
+        mobi.chapters,
+        chapters(&[("Cap 2", 0), ("Cap 2 / extras & cia", 2), ("Cap 10", 3)])
+    );
+}
+
+#[test]
+fn a_folder_becomes_a_book_with_its_subfolders_as_chapters() {
+    let sandbox = Sandbox::new();
+    sandbox.file("Vol. 1/0.jpg", &jpeg(10));
+    sandbox.file("Vol. 1/10/1.jpg", &jpeg(150));
+    sandbox.file("Vol. 1/2/1.jpg", &jpeg(50));
+    sandbox.file("Vol. 1/2/2.png", &image(100, 60, 80, ImageFormat::Png));
+    sandbox.file("Vol. 1/2/Thumbs.db", b"lixo");
+    sandbox.file("Vol. 1/.oculta/1.jpg", b"lixo");
+
+    let path = book(&sandbox.convert(&sandbox.dir.path().join("Vol. 1")));
+
+    assert_eq!(path, sandbox.books().join("Vol. 1.mobi"));
+    let mobi = read_mobi(&path);
+    assert_eq!(mobi.pages.len(), 4);
+    assert_eq!(
+        [&mobi.pages[0], &mobi.pages[1], &mobi.pages[3]],
+        [&page(10), &page(50), &page(150)]
+    );
+    // A primeira imagem está fora das subpastas e fica sob o título do Livro.
+    assert_eq!(
+        mobi.chapters,
+        chapters(&[("Vol. 1", 0), ("2", 1), ("10", 3)])
+    );
+}
+
+#[test]
+fn images_dropped_together_form_a_single_source() {
+    let sandbox = Sandbox::new();
+    let paths = [
+        sandbox.file("Capítulo 7/10.jpg", &jpeg(150)),
+        sandbox.file("Capítulo 7/2.jpg", &jpeg(50)),
+        sandbox.file("Capítulo 7/desktop.ini", b"lixo"),
+    ];
+
+    let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let path = book(&sandbox.convert_together(&paths));
+    assert_eq!(path, sandbox.books().join("Capítulo 7.mobi"));
+    let mobi = read_mobi(&path);
+    assert_eq!(mobi.pages, [page(50), page(150)]);
+    assert_eq!(mobi.chapters, chapters(&[("Capítulo 7", 0)]));
+}
+
+#[test]
+fn each_archive_or_folder_in_a_gesture_is_its_own_source() {
+    let sandbox = Sandbox::new();
+    let zip = sandbox.cbz("a.zip", &[("1.jpg", jpeg(10))]);
+    let first = sandbox.file("soltas/1.jpg", &jpeg(20));
+    let folder = sandbox.file("pasta/1.jpg", &jpeg(30));
+    let folder = folder.parent().unwrap().to_path_buf();
+    let second = sandbox.file("soltas/2.jpg", &jpeg(40));
+
+    let events = add(&sandbox.core(), &[&zip, &second, &folder, &first]);
+
+    let books: Vec<(String, PathBuf)> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Added { title, source, .. } => Some((title, source)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        books,
+        [
+            ("a".into(), zip),
+            ("pasta".into(), folder),
+            ("soltas".into(), first.clone()),
+        ]
+    );
+    // Uma imagem só dá o próprio nome ao Livro.
+    let alone = book(&sandbox.convert(&first));
+    assert_eq!(alone, sandbox.books().join("1.mobi"));
+}
+
+#[test]
+fn every_kind_of_source_says_why_it_was_refused() {
+    let sandbox = Sandbox::new();
+    let empty_folder = sandbox.dir.path().join("vazia");
+    std::fs::create_dir(&empty_folder).unwrap();
+    let empty_zip = sandbox.cbz("vazio.zip", &[]);
+    let zero_bytes = sandbox.file("zero.cbz", b"");
+    let locked = sandbox.locked_zip("senha.zip", "1.jpg", &jpeg(10));
+    let rar = sandbox.file("a.cbr", b"Rar!");
+    let text = sandbox.file("leia.txt", b"oi");
+    let gif = sandbox.file("anim.gif", b"GIF89a");
+    sandbox.file("com-gif/cap/2.gif", b"GIF89a");
+    let broken = sandbox.file("ruim/1.jpg", &jpeg(1)[..40]);
+
+    let why = |source: &std::path::Path| failure(&sandbox.convert(source));
+
+    assert_eq!(why(&empty_folder), Error::NoImages);
+    assert_eq!(why(&empty_zip), Error::NoImages);
+    assert_eq!(why(&zero_bytes), Error::NoImages);
+    assert_eq!(why(&locked), Error::PasswordProtected);
+    assert_eq!(why(&rar), Error::UnsupportedSource);
+    // Sozinho, até o lixo do sistema é recusado com explicação.
+    assert_eq!(why(&text), Error::UnsupportedSource);
+    assert_eq!(
+        why(&gif),
+        Error::UnsupportedImage {
+            name: "anim.gif".into()
+        }
+    );
+    assert_eq!(
+        why(&sandbox.dir.path().join("com-gif")),
+        Error::UnsupportedImage {
+            name: "cap/2.gif".into()
+        }
+    );
+    assert_eq!(
+        why(broken.parent().unwrap()),
+        Error::NoReadableImages {
+            names: vec!["1.jpg".into()]
+        }
+    );
+    assert_eq!(
+        why(&sandbox.dir.path().join("sumiu.jpg")),
+        Error::SourceNotFound
+    );
+    assert!(Sandbox::files_in(&sandbox.books()).is_empty());
+    assert!(Sandbox::files_in(&sandbox.work()).is_empty());
+}
+
+fn send_to_kindle(events: &[Event]) -> Option<SendToKindle> {
+    match events.last() {
+        Some(Event::Completed { send_to_kindle, .. }) => *send_to_kindle,
+        other => panic!("esperava um Livro, veio {other:?}"),
+    }
+}
+
+#[test]
+fn the_same_source_keeps_cover_index_layout_and_direction_in_every_format() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz(
+        "Três & Três.cbz",
+        &[("Cap 1/1.jpg", jpeg(10)), ("Cap 2 & fim/1.jpg", jpeg(90))],
+    );
+    type Read = fn(&Path) -> support::Book;
+    let formats: [(Format, &str, Read, Vec<Vec<u8>>); 3] = [
+        (Format::Mobi, "mobi", read_mobi, vec![page(10), page(90)]),
+        (Format::Azw3, "azw3", read_azw3, vec![page(10), page(90)]),
+        // No EPUB as imagens são as da Fonte, sem a passagem pelo conversor.
+        (Format::Epub, "epub", read_epub, vec![jpeg(10), jpeg(90)]),
+    ];
+
+    for (format, extension, read, expected) in formats {
+        let events = sandbox.convert_to(&source, format);
+
+        let path = book(&events);
+        assert_eq!(
+            path,
+            sandbox.books().join(format!("Três & Três.{extension}"))
+        );
+        assert_eq!(
+            send_to_kindle(&events),
+            (format == Format::Epub).then_some(SendToKindle::Accepted)
+        );
+        let read = read(&path);
+        assert_eq!(read.title, "Três & Três", "{extension}");
+        assert!(read.fixed_layout, "{extension}");
+        assert_eq!(
+            read.chapters,
+            chapters(&[("Cap 1", 0), ("Cap 2 & fim", 1)]),
+            "{extension}"
+        );
+        assert_eq!(read.page_progression, "rtl", "{extension}");
+        assert_eq!(read.cover, expected[0], "{extension}");
+        assert_eq!(read.pages, expected, "{extension}");
+    }
+    assert!(Sandbox::files_in(&sandbox.work()).is_empty());
+}
+
+#[test]
+fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
+    // O que vem depois do fim do JPEG é ignorado ao ler, mas pesa no arquivo.
+    let mut heavy = jpeg(10);
+    heavy.resize(101 * 1000 * 1000, 0);
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("pesado.cbz", &[("1.jpg", heavy.clone()), ("2.jpg", heavy)]);
+
+    let events = sandbox.convert_to(&source, Format::Epub);
+
+    assert_eq!(send_to_kindle(&events), Some(SendToKindle::TooLarge));
+}
+
+#[test]
+fn the_chosen_format_is_remembered() {
+    let sandbox = Sandbox::new();
+    let settings = |format| {
+        [Event::Settings {
+            settings: Settings { format },
+        }]
+    };
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        settings(Format::Mobi)
+    );
+
+    let saved = sandbox.execute(Command::SetFormat {
+        format: Format::Epub,
+    });
+
+    assert_eq!(saved, settings(Format::Epub));
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        settings(Format::Epub)
+    );
+}
+
+#[test]
+fn unreadable_settings_fall_back_to_the_defaults() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.data()).unwrap();
+    std::fs::write(sandbox.data().join("configuracoes.json"), b"{ quebrado").unwrap();
+
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        [Event::Settings {
+            settings: Settings::default()
+        }]
+    );
 }

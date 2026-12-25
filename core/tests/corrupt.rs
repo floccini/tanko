@@ -6,7 +6,14 @@ use std::path::PathBuf;
 
 use image::ImageFormat;
 use support::{Sandbox, add, convert_queue, image, jpeg, read_mobi, run, without_density};
-use tanko_core::{BookId, Command, Error, Event};
+use tanko_core::{BookId, Command, Error, Event, Format};
+
+fn anyway(id: BookId) -> Command {
+    Command::ConvertAnyway {
+        id,
+        format: Format::default(),
+    }
+}
 
 /// Um JPEG que acaba no meio, como em um download interrompido.
 fn cut() -> Vec<u8> {
@@ -84,7 +91,7 @@ fn converting_anyway_leaves_the_corrupt_images_out_and_says_so() {
     add(&core, &[&source]);
     convert_queue(&core);
 
-    let events = run(&core, Command::ConvertAnyway { id: 1 });
+    let events = run(&core, anyway(1));
 
     let path = sandbox.books().join("a.mobi");
     assert_eq!(events.first(), Some(&Event::Waiting { id: 1 }));
@@ -93,7 +100,8 @@ fn converting_anyway_leaves_the_corrupt_images_out_and_says_so() {
         [&Event::Completed {
             id: 1,
             book: path.clone(),
-            missing: names()
+            missing: names(),
+            send_to_kindle: None
         }]
     );
     let pages = [20, 40, 50].map(|shade| without_density(&jpeg(shade)));
@@ -113,9 +121,12 @@ fn converting_anyway_during_a_conversion_waits_for_its_turn() {
 
     let mut during = Vec::new();
     let mut events = Vec::new();
-    core.execute(Command::ConvertQueue, |event| {
+    let convert = Command::ConvertQueue {
+        format: Format::default(),
+    };
+    core.execute(convert, |event| {
         if event == (Event::Started { id: 2 }) {
-            during.extend(run(&core, Command::ConvertAnyway { id: 1 }));
+            during.extend(run(&core, anyway(1)));
         }
         events.push(event);
     });
@@ -140,8 +151,8 @@ fn converting_anyway_does_nothing_for_a_book_that_is_not_waiting() {
     add(&core, &[&source]);
     convert_queue(&core);
 
-    assert_eq!(run(&core, Command::ConvertAnyway { id: 1 }), []);
-    assert_eq!(run(&core, Command::ConvertAnyway { id: 9 }), []);
+    assert_eq!(run(&core, anyway(1)), []);
+    assert_eq!(run(&core, anyway(9)), []);
     assert_eq!(Sandbox::files_in(&sandbox.books()), ["a.mobi"]);
 }
 
@@ -157,10 +168,7 @@ fn a_source_with_no_readable_image_makes_no_book_even_if_asked() {
     let failed = Event::Failed { id: 1, error };
 
     assert_eq!(outcomes(&convert_queue(&core)), [&failed]);
-    assert_eq!(
-        outcomes(&run(&core, Command::ConvertAnyway { id: 1 })),
-        [&failed]
-    );
+    assert_eq!(outcomes(&run(&core, anyway(1))), [&failed]);
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());
 }
 
@@ -195,4 +203,49 @@ fn a_jpeg_is_only_whole_if_it_reaches_its_own_end() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_corrupt_loose_image_in_a_folder_is_listed_too() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.dir.path().join("pasta");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("1.jpg"), cut()).unwrap();
+    std::fs::write(folder.join("2.jpg"), jpeg(20)).unwrap();
+
+    let events = sandbox.convert(&folder);
+
+    let error = Error::CorruptImages {
+        names: vec!["1.jpg".into()],
+    };
+    assert_eq!(outcomes(&events), [&Event::Failed { id: 1, error }]);
+}
+
+#[test]
+fn a_chapter_that_starts_with_a_corrupt_image_still_enters_the_index() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz(
+        "a.cbz",
+        &[
+            ("um/1.jpg", jpeg(10)),
+            ("dois/1.jpg", cut()),
+            ("dois/2.jpg", jpeg(30)),
+            ("tres/1.jpg", cut()),
+        ],
+    );
+    let core = sandbox.core();
+    add(&core, &[&source]);
+
+    let events = run(
+        &core,
+        Command::ConvertAnyway {
+            id: 1,
+            format: Format::Epub,
+        },
+    );
+
+    assert!(matches!(events.last(), Some(Event::Completed { .. })));
+    let epub = support::read_epub(&sandbox.books().join("a.epub"));
+    // "dois" vem antes de "um" na ordem natural; "tres" ficou sem Páginas.
+    assert_eq!(epub.chapters, [("dois".into(), 0), ("um".into(), 1)]);
 }

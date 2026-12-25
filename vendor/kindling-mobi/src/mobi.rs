@@ -2040,7 +2040,9 @@ pub(crate) const LD_DEFAULT_QUALITY: u8 = 85;
 
 /// The lowest quality the cap will grind an image down to before it gives up on
 /// quality and starts halving geometry instead.
-const LD_QUALITY_FLOOR: u8 = 25;
+// Tankō: era 25. Uma Página de mangá com retícula só cabe em 128 KB, na
+// resolução inteira, com qualidade perto de 10 (ver TANKO.md).
+const LD_QUALITY_FLOOR: u8 = 7;
 
 /// What the 128 KB cap did to one image.
 ///
@@ -2089,7 +2091,7 @@ fn quality_ladder(requested: u8) -> Vec<u8> {
     let requested = requested.clamp(LD_QUALITY_FLOOR, 100);
     let mut rungs = vec![requested];
     rungs.extend(
-        [95u8, 90, 85, 75, 65, 55, 45, 35, LD_QUALITY_FLOOR]
+        [95u8, 90, 85, 75, 65, 55, 45, 35, 25, 20, 15, 10, LD_QUALITY_FLOOR]
             .into_iter()
             .filter(|&q| q < requested),
     );
@@ -2140,13 +2142,15 @@ pub(crate) fn fit_ld_image(data: &[u8], requested_quality: u8) -> Option<LdFit> 
             });
         }
     }
-    // Quality alone was not enough (very large or very noisy source). Halve
+    // Quality alone was not enough (very large or very noisy source). Shrink
     // the geometry until it fits: a smaller page still renders, an oversized
     // record closes the reader.
+    // Tankō: de 3/4 em 3/4; o original reduzia à metade, e borrava mais que o
+    // necessário.
     let (mut w, mut h) = (flattened.width(), flattened.height());
     while w > 64 && h > 64 {
-        w /= 2;
-        h /= 2;
+        w = w * 3 / 4;
+        h = h * 3 / 4;
         let scaled = flattened.resize(w, h, image::imageops::FilterType::Lanczos3);
         for &quality in &ladder {
             if let Some(data) = encode_under_cap(&scaled, quality) {

@@ -6,7 +6,8 @@ usada no lugar da original pelo `[patch.crates-io]` do `Cargo.toml` da raiz.
 
 - **Alteração:** em `src/kf8.rs`, `build_ncx_nodes` só cria entrada no índice para os
   arquivos que o índice do EPUB cita. O original cria uma por Página.
+- **Alteração:** em `src/mobi.rs`, `fit_ld_image` (imagem acima de 128 KB, o limite do leitor) baixa a qualidade JPEG até 7, e não só até 25, antes de reduzir o tamanho; e reduz de 3/4 em 3/4, não pela metade. Com o original, 170 das 209 páginas do Black Jack v01 saíam em 536×724 num Kindle de 1072×1448; assim, quase todas saem inteiras. A original continua guardada no contêiner HD. O teste `screentone_pages_keep_the_screen_size_in_mobi_and_azw3` acusa se ela se perder.
 - **Removido:** o programa de linha de comando, os testes, os exemplos e o README.
 
-Para atualizar a biblioteca, copie a versão nova e refaça a alteração. O teste
-`the_kindle_index_lists_chapters_and_not_pages` acusa se ela se perder.
+Para atualizar a biblioteca, copie a versão nova e refaça as alterações. O teste
+`the_kindle_index_lists_chapters_and_not_pages` acusa se a do índice se perder.

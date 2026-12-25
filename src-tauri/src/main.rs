@@ -27,7 +27,7 @@ async fn execute(
     updates: State<'_, Updates>,
     command: Command,
     on_event: Channel<Event>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let core = Arc::clone(&core);
     let converts = matches!(
         command,
@@ -43,10 +43,14 @@ async fn execute(
         (converts || matches!(command, Command::SendByCable { .. })).then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.
     tauri::async_runtime::spawn_blocking(move || {
+        // Quantos eventos foram: os grandes chegam à tela depois desta
+        // resposta, e a tela espera por eles.
+        let mut sent = 0;
         core.execute(command, |event| {
             // Só falha se a janela já fechou, e aí não há a quem avisar.
-            let _ = on_event.send(event);
+            sent += usize::from(on_event.send(event).is_ok());
         });
+        sent
     })
     .await
     .map_err(|e| e.to_string())

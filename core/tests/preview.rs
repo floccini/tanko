@@ -199,32 +199,78 @@ fn a_change_of_settings_shows_in_the_open_preview() {
     assert_eq!(comic, [manga[1].clone(), manga[0].clone()]);
 }
 
+fn measure(core: &Core, id: BookId, session: u64) -> Vec<Event> {
+    run(core, Command::MeasurePreview { id, session })
+}
+
+/// Um Livro grande, em que só as imagens fora da amostra têm tons escuros: o
+/// contraste medido no Livro inteiro é outro.
+fn long_book(sandbox: &Sandbox) -> PathBuf {
+    let entries: Vec<(String, Vec<u8>)> = (0..40)
+        .map(|i| {
+            let dark = if i == 0 { 0 } else { 80 };
+            (format!("{i:02}.png"), drawing(120, 160, dark))
+        })
+        .collect();
+    let entries: Vec<(&str, Vec<u8>)> = entries
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.clone()))
+        .collect();
+    sandbox.cbz("g.cbz", &entries)
+}
+
+fn exact(events: &[Event]) -> bool {
+    match events {
+        [Event::Preview { exact, .. }] => *exact,
+        other => panic!("esperava o preview, veio {other:?}"),
+    }
+}
+
 #[test]
-fn measuring_is_reported_once_and_a_closed_preview_answers_nothing() {
+fn the_first_pages_do_not_wait_for_the_whole_book() {
+    let sandbox = Sandbox::new();
+    let core = sandbox.core();
+    let id = added(add(&core, &[&long_book(&sandbox)]));
+    let keys: Vec<String> = images(&core, id).into_iter().map(|i| i.key).collect();
+    assert!(!exact(&ask(&core, id, &keys[1], 1)));
+
+    let at = |done| Event::Measuring {
+        id,
+        done,
+        total: 40,
+    };
+    assert_eq!(
+        measure(&core, id, 1),
+        [at(15), at(30), at(40), Event::Measured { id }]
+    );
+    assert!(exact(&ask(&core, id, &keys[1], 1)));
+    assert_eq!(measure(&core, id, 1), [Event::Measured { id }]);
+    let preview = previewed(&core, id);
+    assert!(preview == converted(&core), "o preview difere do Livro");
+}
+
+#[test]
+fn a_small_book_is_exact_from_the_start() {
     let sandbox = Sandbox::new();
     let core = sandbox.core();
     let id = added(add(&core, &[&source(&sandbox, "a.cbz")]));
-    let keys: Vec<String> = images(&core, id).into_iter().map(|i| i.key).collect();
-    let measured = |events: &[Event]| {
-        events
-            .iter()
-            .filter(|e| matches!(e, Event::Measuring { total: 3, .. }))
-            .count()
-    };
-    assert_eq!(measured(&ask(&core, id, &keys[0], 1)), 3);
-    assert_eq!(measured(&ask(&core, id, &keys[1], 1)), 0);
+    let key = images(&core, id).remove(0).key;
+    assert!(exact(&ask(&core, id, &key, 1)));
+}
 
+#[test]
+fn a_closed_preview_answers_nothing_and_stops_measuring() {
+    let sandbox = Sandbox::new();
+    let core = sandbox.core();
+    let id = added(add(&core, &[&long_book(&sandbox)]));
+    let key = images(&core, id).remove(0).key;
     run(&core, Command::ClosePreview { session: 1 });
-    assert!(ask(&core, id, &keys[0], 1).is_empty());
+    assert!(ask(&core, id, &key, 1).is_empty());
+    assert!(measure(&core, id, 1).is_empty());
 
-    // Fechado no meio da medição, ela para sem resposta.
+    // Fechado no meio da medição, ela para no lote em que está.
     let mut events = Vec::new();
-    let open = Command::PreviewImage {
-        id,
-        image: keys[0].clone(),
-        session: 2,
-    };
-    core.execute(open, |event| {
+    core.execute(Command::MeasurePreview { id, session: 2 }, |event| {
         core.execute(Command::ClosePreview { session: 2 }, |_| {});
         events.push(event);
     });
@@ -232,8 +278,8 @@ fn measuring_is_reported_once_and_a_closed_preview_answers_nothing() {
         events,
         [Event::Measuring {
             id,
-            done: 1,
-            total: 3
+            done: 15,
+            total: 40
         }]
     );
 }

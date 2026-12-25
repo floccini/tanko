@@ -69,7 +69,9 @@ export const texts = {
     title: (name: string) => `Preview: ${name}`,
     close: "Fechar o preview",
     loading: "Preparando as Páginas…",
-    measuring: "Medindo o contraste do Livro inteiro…",
+    measuringLabel: "Conferindo o Livro inteiro",
+    measuring: (done: number, total: number) =>
+      `Conferindo o Livro inteiro: ${done} de ${total}. Até terminar, o tom ainda pode mudar um pouco.`,
     source: "Na Fonte",
     sourceImage: "A imagem como está na Fonte",
     keepWhole: "Não dividir",

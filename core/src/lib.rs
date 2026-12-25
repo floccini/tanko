@@ -139,14 +139,20 @@ pub enum Command {
     /// Pede o preview de uma imagem da Fonte de um Livro (a chave vem de
     /// [`Event::Images`]) com o Perfil, o Sentido de leitura, as Páginas duplas
     /// e os ajustes guardados. Não grava nada. A resposta é [`Event::Preview`]
-    /// ou [`Event::ImagePreviewFailed`]; antes dela, [`Event::Measuring`]
-    /// enquanto o Livro é medido. `session` é um número que cresce a cada vez
-    /// que o preview é aberto.
+    /// ou [`Event::ImagePreviewFailed`]. Ela não espera o Livro inteiro ser
+    /// medido (ver [`Command::MeasurePreview`]): até lá, sai com o que uma
+    /// amostra diz do Livro. `session` é um número que cresce a cada vez que o
+    /// preview é aberto.
     PreviewImage {
         id: BookId,
         image: String,
         session: u64,
     },
+    /// Mede o Livro inteiro para o preview `session`, em lotes, enquanto as
+    /// imagens são pedidas. Emite [`Event::Measuring`] a cada lote e
+    /// [`Event::Measured`] no fim: daí em diante o preview é igual ao que a
+    /// conversão grava.
+    MeasurePreview { id: BookId, session: u64 },
     /// Fecha o preview `session` e os anteriores: o que ainda estiver sendo
     /// preparado é abandonado sem resposta.
     ClosePreview { session: u64 },
@@ -313,6 +319,9 @@ pub enum Event {
         /// não vale para ela.
         #[serde(rename = "keepWhole")]
         keep_whole: Option<bool>,
+        /// Se é o que a conversão grava. Sem isto, o Livro ainda está sendo
+        /// medido e o contraste pode mudar um pouco.
+        exact: bool,
     },
     /// Essa imagem não pode ser mostrada. As outras continuam valendo.
     ImagePreviewFailed {
@@ -320,11 +329,15 @@ pub enum Event {
         image: String,
         error: Error,
     },
-    /// O preview espera o contraste do Livro inteiro ser medido.
+    /// Quanto do Livro já foi medido para o preview.
     Measuring {
         id: BookId,
         done: usize,
         total: usize,
+    },
+    /// O Livro inteiro foi medido; vale pedir de novo o que veio sem `exact`.
+    Measured {
+        id: BookId,
     },
     /// Sem `estimate` quando a Fonte não pôde ser lida; a conversão é quem
     /// explica o motivo.
@@ -1006,6 +1019,9 @@ impl Core {
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::PreviewImage { id, image, session } => {
                 self.preview_image(id, image, session, &mut on_event);
+            }
+            Command::MeasurePreview { id, session } => {
+                self.measure_preview(id, session, &mut on_event);
             }
             Command::ClosePreview { session } => self.previews.close(session),
             Command::Thumbnail { id, cover } => self.thumbnail(id, cover, &mut on_event),

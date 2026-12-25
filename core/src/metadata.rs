@@ -91,8 +91,10 @@ impl Details {
         let named = from_name(&source.title());
         let mut info = Pages::open(source)
             .ok()
-            .and_then(|mut pages| pages.comic_info())
-            .and_then(|data| from_comic_info(&data))
+            .and_then(|mut pages| {
+                let comic_info = pages.comic_info().and_then(|data| from_comic_info(&data));
+                comic_info.or_else(|| pages.file_details())
+            })
             .unwrap_or_default();
         if is_group(&info.author) {
             info.author.clear();
@@ -105,6 +107,35 @@ impl Details {
             author: first(&info.author, &named.author),
         }
         .cleaned(source)
+    }
+}
+
+/// O que um PDF diz de si. Muitos programas gravam ali o nome do arquivo de
+/// origem ou o usuário do computador, que não servem.
+pub(crate) fn from_file(title: &str, author: &str) -> Details {
+    let (title, author) = (clean(title), clean(author));
+    let lower = title.to_lowercase();
+    let is_file_name = [
+        ".pdf", ".doc", ".docx", ".indd", ".cbz", ".zip", ".jpg", ".tif",
+    ]
+    .iter()
+    .any(|end| lower.ends_with(end));
+    let junk = is_file_name
+        || matches!(lower.as_str(), "untitled" | "sem título")
+        || lower.starts_with("microsoft word");
+    let named = if junk {
+        Details::default()
+    } else {
+        without_author(&title)
+    };
+    let nobody = ["unknown", "user", "admin", "administrator", "desconhecido"];
+    Details {
+        author: if nobody.contains(&author.to_lowercase().as_str()) {
+            String::new()
+        } else {
+            author
+        },
+        ..named
     }
 }
 

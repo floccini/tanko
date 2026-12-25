@@ -183,8 +183,8 @@ fn internal_paths_cannot_write_outside_the_work_area() {
 fn a_source_that_cannot_become_a_book_says_why_and_leaves_nothing() {
     let sandbox = Sandbox::new();
     let missing = sandbox.dir.path().join("sumiu.cbz");
-    let pdf = sandbox.dir.path().join("a.pdf");
-    std::fs::write(&pdf, b"%PDF").unwrap();
+    let video = sandbox.dir.path().join("a.mp4");
+    std::fs::write(&video, b"ftyp").unwrap();
     let broken = sandbox.dir.path().join("quebrado.cbz");
     std::fs::write(&broken, b"isto nao e um zip").unwrap();
     let empty = sandbox.cbz("vazio.cbz", &[("leia.txt", b"oi".to_vec())]);
@@ -200,7 +200,7 @@ fn a_source_that_cannot_become_a_book_says_why_and_leaves_nothing() {
     let why = |source: &std::path::Path| failure(&sandbox.convert(source));
 
     assert_eq!(why(&missing), Error::SourceNotFound);
-    assert_eq!(why(&pdf), Error::UnsupportedSource);
+    assert_eq!(why(&video), Error::UnsupportedSource);
     assert!(matches!(why(&broken), Error::UnreadableSource { .. }));
     assert_eq!(why(&empty), Error::NoImages);
     assert_eq!(

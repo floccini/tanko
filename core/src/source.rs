@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
-use crate::{BookId, Details, Error, natural, rar::Rar, sevenz::SevenZ};
+use crate::{BookId, Details, Error, metadata, natural, pdf::PdfSource, rar::Rar, sevenz::SevenZ};
 
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
@@ -19,7 +19,7 @@ const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
-    /// Um CBZ, um ZIP, um 7z, um RAR, uma pasta ou uma imagem.
+    /// Um CBZ, um ZIP, um 7z, um RAR, um PDF, uma pasta ou uma imagem.
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
@@ -77,7 +77,7 @@ impl Source {
         if sources.is_empty() { junk } else { sources }
     }
 
-    /// Uma pasta com CBZ, ZIP, 7z ou RAR em qualquer nível guarda vários Livros: devolve
+    /// Uma pasta com CBZ, ZIP, 7z, RAR ou PDF em qualquer nível guarda vários Livros: devolve
     /// uma Fonte para cada arquivo, uma para cada subpasta só de imagens e uma
     /// para as imagens soltas ao lado dos arquivos, em ordem natural. Qualquer
     /// outra Fonte volta como é.
@@ -159,12 +159,12 @@ fn kind(name: &str) -> Kind {
     }
 }
 
-/// Se o nome é de um pacote de imagens.
+/// Se o nome é de um pacote de imagens ou de um PDF.
 fn is_archive(path: &Path) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
     matches!(
         extension.map(str::to_ascii_lowercase).as_deref(),
-        Some("cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar")
+        Some("cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar" | "pdf")
     )
 }
 
@@ -199,7 +199,7 @@ enum Folder {
     Empty,
     /// Só imagens: a pasta é um Livro.
     Book,
-    /// Há pacotes (CBZ, ZIP, 7z, RAR): são várias Fontes.
+    /// Há pacotes (CBZ, ZIP, 7z, RAR, PDF): são várias Fontes.
     Shelf(Vec<Source>),
 }
 
@@ -374,6 +374,24 @@ impl Pages {
         }
     }
 
+    /// O título e o autor gravados no próprio arquivo, fora do `ComicInfo.xml`.
+    pub fn file_details(&self) -> Option<Details> {
+        match self.0.as_slice() {
+            [
+                Section {
+                    part: None, pages, ..
+                },
+            ] => match &pages.package {
+                Some(Package::Pdf(pdf)) => {
+                    let (title, author) = pdf.info();
+                    Some(metadata::from_file(&title, &author))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn comic_info(&mut self) -> Option<Vec<u8>> {
         match self.0.as_mut_slice() {
             [
@@ -416,6 +434,8 @@ enum Package {
     Zip(ZipArchive<BufReader<File>>),
     SevenZ(Box<SevenZ>),
     Rar(Box<Rar>),
+    /// As imagens são as das páginas, na ordem delas.
+    Pdf(Box<PdfSource>),
 }
 
 /// O que separa as entradas de um pacote em imagens e `ComicInfo.xml`.
@@ -561,7 +581,18 @@ impl Listing {
             };
             both.filter_map(index).collect()
         };
-        let package = if start.starts_with(b"Rar!") {
+        let package = if start.starts_with(b"%PDF") {
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).map_err(Error::unreadable)?;
+            let package = PdfSource::open(data)?;
+            entries.images = (0..package.len())
+                .map(|index| Image {
+                    name: format!("página {}", index + 1),
+                    origin: Origin::Entry(index),
+                })
+                .collect();
+            Package::Pdf(Box::new(package))
+        } else if start.starts_with(b"Rar!") {
             let (mut package, files) = Rar::open(path)?;
             for entry in files {
                 entries.add(entry.index, &entry.name, entry.encrypted)?;
@@ -613,13 +644,19 @@ impl Listing {
                     package.extract(index, MAX_IMAGE_BYTES)?;
                 }
             }
-            Some(Package::Zip(_)) | None => {}
+            Some(Package::Zip(_) | Package::Pdf(_)) | None => {}
         }
         Ok(())
     }
 
-    /// O Capítulo da imagem na posição `page`: as pastas onde ela está.
+    /// O Capítulo da imagem na posição `page`: as pastas onde ela está, ou o
+    /// marcador do PDF.
     fn chapter(&self, page: usize) -> Option<String> {
+        if let (Some(Package::Pdf(pdf)), Origin::Entry(index)) =
+            (&self.package, &self.images[page].origin)
+        {
+            return pdf.chapter(*index);
+        }
         let parts: Vec<&str> = self.images[page].name.split('/').collect();
         let folders = &parts[self.wrapper..parts.len() - 1];
         (!folders.is_empty()).then(|| folders.join(" / "))
@@ -672,6 +709,7 @@ impl Listing {
                     .ok()?
                     .read_to_end(&mut data)
                     .ok()?,
+                Package::Pdf(_) => return None,
             },
         };
         Some(data)
@@ -707,6 +745,7 @@ impl Listing {
                         .and_then(read_limited)
                         .map_err(|_| corrupt())?
                 }
+                Package::Pdf(pdf) => pdf.read(*index).ok_or_else(corrupt)?,
             },
         };
         if data.len() as u64 > MAX_IMAGE_BYTES {

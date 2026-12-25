@@ -21,6 +21,7 @@ mod mtp;
 mod natural;
 mod page;
 mod parallel;
+mod pdf;
 mod preview;
 mod profile;
 mod queue;

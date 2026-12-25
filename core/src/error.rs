@@ -15,6 +15,10 @@ pub enum Error {
     /// Um pacote dividido em partes.
     SplitArchive,
     NoImages,
+    /// Uma página de um PDF que não é só uma imagem.
+    PageNotImage {
+        page: String,
+    },
     UnsupportedImage {
         name: String,
     },

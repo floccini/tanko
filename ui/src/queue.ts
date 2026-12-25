@@ -49,13 +49,18 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
       return update({ step: "converting", done: 0, total: null });
     case "progress":
       return update({ step: "converting", done: event.done, total: event.total });
-    case "completed":
-      return update({
+    case "completed": {
+      const state: BookState = {
         step: "done",
         book: event.book,
         sendToKindle: event.sendToKindle,
         missing: event.missing,
-      });
+      };
+      // Vai para o fim: os Concluídos ficam na ordem em que ficaram prontos.
+      const done = books.find((book) => book.id === event.id);
+      if (!done) return books;
+      return [...books.filter((book) => book !== done), { ...done, state }];
+    }
     case "skipped":
       return update({ step: "skipped" });
     case "failed":

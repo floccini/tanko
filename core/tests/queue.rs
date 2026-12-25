@@ -167,3 +167,26 @@ fn the_queue_can_change_while_it_is_being_converted() {
     assert_eq!(started(&convert_queue(&core)), [3]);
     assert_eq!(Sandbox::files_in(&sandbox.books()), ["a.mobi", "c.mobi"]);
 }
+
+#[test]
+fn only_the_chosen_books_are_converted_and_the_others_keep_waiting() {
+    let sandbox = Sandbox::new();
+    let first = book(&sandbox, "a.cbz");
+    let middle = book(&sandbox, "b.cbz");
+    let last = book(&sandbox, "c.cbz");
+    let core = sandbox.core();
+    add(&core, &[&first, &middle, &last]);
+
+    // A ordem é a da Fila, não a do pedido.
+    let events = run(
+        &core,
+        Command::ConvertSelected {
+            ids: vec![3, 1],
+            format: Format::default(),
+        },
+    );
+
+    assert_eq!(started(&events), [1, 3]);
+    assert_eq!(Sandbox::files_in(&sandbox.books()), ["a.mobi", "c.mobi"]);
+    assert_eq!(started(&convert_queue(&core)), [2]);
+}

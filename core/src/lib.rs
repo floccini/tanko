@@ -3,6 +3,7 @@
 //! A interface pública são os [`Command`]s recebidos e os [`Event`]s emitidos.
 //! As pastas são informadas por quem usa o núcleo.
 
+mod adjust;
 mod book;
 mod converter;
 mod epub;
@@ -23,6 +24,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+pub use adjust::Adjustments;
 pub use error::Error;
 pub use format::Format;
 pub use profile::Profile;
@@ -60,6 +62,9 @@ pub enum Command {
     LoadSettings,
     /// Lembra o Formato escolhido.
     SetFormat { format: Format },
+    /// Lembra os ajustes de "Avançado". Responde com [`Event::Settings`], ou
+    /// com [`Event::Rejected`] se não der para gravar.
+    SetAdjustments { adjustments: Adjustments },
     /// Pede os Perfis; a resposta é [`Event::Profiles`].
     ListProfiles,
     /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
@@ -194,7 +199,15 @@ impl Core {
             Command::LoadSettings => on_event(Event::Settings {
                 settings: settings::load(&self.folders.data),
             }),
-            Command::SetFormat { format } => on_event(self.set_format(format)),
+            Command::SetFormat { format } => on_event(self.change_settings(|s| s.format = format)),
+            Command::SetAdjustments { adjustments } => on_event(
+                // Os ajustes valem pelo que está gravado, então não gravar é
+                // recusar a escolha.
+                match self.change_settings(|s| s.adjustments = adjustments) {
+                    Event::SettingsNotSaved { error } => Event::Rejected { error },
+                    saved => saved,
+                },
+            ),
             Command::ListProfiles => on_event(self.profiles()),
             Command::SelectProfile { id } => on_event(match self.select_profile(id) {
                 Ok(()) => self.profiles(),
@@ -203,11 +216,11 @@ impl Core {
         }
     }
 
-    fn set_format(&self, format: Format) -> Event {
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Event {
         // Uma gravação de cada vez, para uma não desfazer a outra.
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
-        settings.format = format;
+        change(&mut settings);
         match settings::save(&self.folders.data, &settings) {
             Ok(()) => Event::Settings { settings },
             Err(error) => Event::SettingsNotSaved { error },
@@ -224,14 +237,15 @@ impl Core {
             queue.pending()
         };
         let _run = Run(self);
-        // Um só Perfil para a Fila inteira.
+        // Um só Perfil, com os mesmos ajustes, para a Fila inteira.
         let profile = self.selected_profile();
+        let adjustments = settings::load(&self.folders.data).adjustments;
         for id in pending {
             let Some(source) = self.queue().start(id) else {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, profile, format, on_event);
+            let result = self.convert(id, &source, profile, &adjustments, format, on_event);
             self.queue().finish(id, result.is_ok());
             on_event(match result {
                 Ok(book) => Event::Completed {
@@ -249,6 +263,7 @@ impl Core {
         id: BookId,
         source: &Source,
         profile: &Profile,
+        adjustments: &Adjustments,
         format: Format,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
@@ -259,6 +274,7 @@ impl Core {
                 &converter::KindlingMobi,
                 source,
                 profile,
+                adjustments,
                 format,
                 &mut |done, total| on_event(Event::Progress { id, done, total }),
             )

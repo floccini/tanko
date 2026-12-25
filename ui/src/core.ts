@@ -17,6 +17,13 @@ export type Profile = {
 
 export type Format = "mobi" | "azw3" | "epub";
 
+export type Adjustments = {
+  cropMargins: boolean;
+  /** Só vale junto do corte das bordas. */
+  cropPageNumbers: boolean;
+  contrast: boolean;
+};
+
 export type SendToKindle = "accepted" | "tooLarge" | null;
 
 export type CoreCommand =
@@ -25,6 +32,7 @@ export type CoreCommand =
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
+  | { type: "setAdjustments"; adjustments: Adjustments }
   | { type: "listProfiles" }
   | { type: "selectProfile"; id: string };
 
@@ -38,7 +46,7 @@ export type BookEvent =
 
 export type CoreEvent =
   | BookEvent
-  | { type: "settings"; settings: { format: Format } }
+  | { type: "settings"; settings: { format: Format; adjustments: Adjustments } }
   | { type: "settingsNotSaved"; error: CoreError }
   | { type: "profiles"; profiles: Profile[]; selected: string }
   | { type: "rejected"; error: CoreError };

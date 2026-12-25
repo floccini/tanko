@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Format};
+use crate::{Error, Format, adjust::Adjustments};
 
 const FILE: &str = "configuracoes.json";
 
@@ -16,6 +16,7 @@ pub struct Settings {
     pub format: Format,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
+    pub adjustments: Adjustments,
 }
 
 /// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.

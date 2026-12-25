@@ -7,7 +7,8 @@ import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow, errorText } from "./BookRow";
-import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { AdvancedOptions } from "./AdvancedOptions";
+import { execute, type Adjustments, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
@@ -31,9 +32,12 @@ export function App() {
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
+  const [adjustments, setAdjustments] = useState<Adjustments | null>(null);
+
   const receive = useCallback((event: CoreEvent) => {
     if (event.type === "settings") {
       setChosenFormat(event.settings.format);
+      setAdjustments(event.settings.adjustments);
       setFormatNotSaved(false);
     } else if (event.type === "settingsNotSaved") {
       setFormatNotSaved(true);
@@ -88,6 +92,13 @@ export function App() {
     setProfiles((current) => current && { ...current, selected: id });
     setSaving(true);
     await send({ type: "selectProfile", id });
+    setSaving(false);
+  }
+
+  async function changeAdjustments(chosen: Adjustments) {
+    setAdjustments(chosen);
+    setSaving(true);
+    await send({ type: "setAdjustments", adjustments: chosen });
     setSaving(false);
   }
 
@@ -205,6 +216,15 @@ export function App() {
           </p>
           {formatNotSaved && <p className="text-sm text-danger">{texts.formatNotSaved}</p>}
         </div>
+      )}
+
+      {adjustments && (
+        <AdvancedOptions
+          adjustments={adjustments}
+          original={profiles?.selected === "original"}
+          disabled={converting}
+          onChange={changeAdjustments}
+        />
       )}
 
       <footer className="flex flex-col gap-3">

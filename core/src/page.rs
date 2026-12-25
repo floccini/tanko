@@ -6,9 +6,14 @@ use image::{
     DynamicImage, ImageDecoder, ImageFormat, ImageReader, Luma, Rgb,
     codecs::jpeg::JpegEncoder,
     imageops::{self, FilterType},
+    metadata::Orientation,
 };
 
-use crate::{Error, profile::Profile};
+use crate::{
+    Error,
+    adjust::{self, Adjustments, Histogram, Levels},
+    profile::Profile,
+};
 
 const JPEG_QUALITY: u8 = 92;
 /// Tom abaixo do qual um pixel da borda conta como preto.
@@ -32,19 +37,72 @@ pub fn fit((width, height): (u32, u32), (screen_w, screen_h): (u32, u32)) -> (u3
     )
 }
 
+struct Decoded {
+    image: DynamicImage,
+    format: Option<ImageFormat>,
+    orientation: Orientation,
+}
+
 /// A imagem é sempre decodificada inteira, para que um arquivo corrompido não
 /// vire um Livro quebrado.
-pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Error> {
+fn decode(data: &[u8]) -> Option<Decoded> {
+    let reader = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let format = reader.format();
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let image = DynamicImage::from_decoder(decoder).ok()?;
+    Some(Decoded {
+        image,
+        format,
+        orientation,
+    })
+}
+
+/// A imagem como um Perfil com tela a usa, antes dos ajustes.
+fn prepare(mut image: DynamicImage, orientation: Orientation, color: bool) -> DynamicImage {
+    // O JPEG novo não leva o EXIF, então a rotação é aplicada aqui.
+    image.apply_orientation(orientation);
+    let image = flatten(image);
+    if color {
+        image
+    } else {
+        image.into_luma8().into()
+    }
+}
+
+fn crop(image: &DynamicImage, page_numbers: bool) -> DynamicImage {
+    let area = adjust::content(&image.to_luma8(), page_numbers);
+    image.crop_imm(area.x, area.y, area.width, area.height)
+}
+
+/// Soma ao histograma do Livro os tons do que a imagem mostrará. Uma imagem que
+/// não abre é ignorada aqui: quem a recusa é [`render`].
+pub fn measure(data: &[u8], profile: &Profile, adjustments: &Adjustments, tones: &mut Histogram) {
+    let Some(decoded) = decode(data) else { return };
+    let mut image = prepare(decoded.image, decoded.orientation, profile.color);
+    if adjustments.crop_margins {
+        image = crop(&image, adjustments.crop_page_numbers);
+    }
+    tones.add(&image.into_luma8());
+}
+
+pub fn render(
+    name: &str,
+    data: Vec<u8>,
+    profile: &Profile,
+    adjustments: &Adjustments,
+    levels: Option<&Levels>,
+) -> Result<Page, Error> {
     let corrupt = || Error::CorruptImage {
         name: name.to_string(),
     };
-    let reader = ImageReader::new(Cursor::new(&data))
-        .with_guessed_format()
-        .map_err(|_| corrupt())?;
-    let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(|_| corrupt())?;
-    let orientation = decoder.orientation().map_err(|_| corrupt())?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|_| corrupt())?;
+    let Decoded {
+        image,
+        format,
+        orientation,
+    } = decode(&data).ok_or_else(corrupt)?;
 
     let Some(screen) = profile.screen else {
         // "Original": JPEG entra intacto; os outros tipos só mudam de tipo.
@@ -61,13 +119,16 @@ pub fn render(name: &str, data: Vec<u8>, profile: &Profile) -> Result<Page, Erro
         });
     };
 
-    // O JPEG novo não leva o EXIF, então a rotação é aplicada aqui.
-    image.apply_orientation(orientation);
-    let mut image = flatten(image);
-    if !profile.color {
-        image = DynamicImage::from(image.into_luma8());
+    let mut image = prepare(image, orientation, profile.color);
+    if let Some(levels) = levels {
+        levels.apply(&mut image);
     }
-    let jpeg = encode(&on_screen(&image, screen)).ok_or_else(corrupt)?;
+    // A sobra da tela combina com a borda que a imagem tinha antes do corte.
+    let black = has_black_border(&image);
+    if adjustments.crop_margins {
+        image = crop(&image, adjustments.crop_page_numbers);
+    }
+    let jpeg = encode(&on_screen(&image, screen, black)).ok_or_else(corrupt)?;
     Ok(Page {
         jpeg,
         width: screen.0,
@@ -102,8 +163,7 @@ fn flatten(image: DynamicImage) -> DynamicImage {
 }
 
 /// A imagem ajustada e centralizada em uma Página do tamanho da tela.
-fn on_screen(image: &DynamicImage, screen: (u32, u32)) -> DynamicImage {
-    let black = has_black_border(image);
+fn on_screen(image: &DynamicImage, screen: (u32, u32), black: bool) -> DynamicImage {
     let (width, height) = fit((image.width(), image.height()), screen);
     let resized = image.resize_exact(width, height, FilterType::Lanczos3);
     if (width, height) == screen {

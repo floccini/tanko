@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Tankō", "width": 640, "height": 520, "minWidth": 420, "minHeight": 500 }
+      { "title": "Tankō", "width": 640, "height": 660, "minWidth": 420, "minHeight": 500 }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"

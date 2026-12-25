@@ -19,6 +19,22 @@ export const texts = {
     epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
   },
   formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
+  advanced: "Avançado",
+  originalIgnores: "O Perfil “Original” não altera as imagens.",
+  adjustments: {
+    cropMargins: {
+      name: "Cortar bordas vazias",
+      help: "Tira as margens brancas ou pretas para o desenho ocupar a tela.",
+    },
+    cropPageNumbers: {
+      name: "Cortar números de página",
+      help: "Pode cortar algo do desenho que pareça um número solto.",
+    },
+    contrast: {
+      name: "Corrigir o contraste",
+      help: "De leve e igual no Livro inteiro, para scans lavados.",
+    },
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",

@@ -12,6 +12,7 @@ use std::{
 
 use crate::{
     Error, Folders, Format,
+    adjust::{Adjustments, Histogram},
     converter::Converter,
     epub::EpubWriter,
     page,
@@ -71,6 +72,7 @@ pub fn make(
     converter: &dyn Converter,
     source: &Source,
     profile: &Profile,
+    adjustments: &Adjustments,
     format: Format,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
@@ -86,8 +88,24 @@ pub fn make(
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
     let mut epub = EpubWriter::new(out, screen)?;
-    // Um passo por Página e um para gravar o Livro.
-    let total = pages.len() + 1;
+    // O contraste é medido no Livro inteiro antes da primeira Página, para
+    // sair igual em todas.
+    let measuring = if adjustments.contrast && profile.screen.is_some() {
+        pages.len()
+    } else {
+        0
+    };
+    // Um passo por imagem medida, um por Página e um para gravar o Livro.
+    let total = measuring + pages.len() + 1;
+    let mut tones = Histogram::default();
+    for index in 0..measuring {
+        // O que não puder ser lido é recusado na hora de virar Página.
+        if let Ok((_, data)) = pages.read(index) {
+            page::measure(&data, profile, adjustments, &mut tones);
+        }
+        on_progress(index + 1, total);
+    }
+    let levels = tones.levels();
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     let mut chapters = HashSet::new();
@@ -103,10 +121,10 @@ pub fn make(
             jpeg,
             width,
             height,
-        } = page::render(&name, data, profile)?;
+        } = page::render(&name, data, profile, adjustments, levels.as_ref())?;
         jpeg.hash(&mut hash);
         epub.page(&jpeg, width, height)?;
-        on_progress(page + 1, total);
+        on_progress(measuring + page + 1, total);
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 

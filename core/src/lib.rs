@@ -13,13 +13,14 @@ mod source;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 
 pub use error::Error;
+use source::Source;
 
 /// Onde o núcleo grava.
 #[derive(Debug, Clone)]
@@ -36,8 +37,9 @@ pub type BookId = u64;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Command {
-    /// Põe cada Fonte na Fila como um Livro. As soltas juntas entram em ordem
-    /// natural.
+    /// Põe na Fila o que foi solto ou escolhido em um mesmo gesto. Cada arquivo
+    /// ou pasta é uma Fonte e vira um Livro; as imagens soltas juntas formam uma
+    /// só. As Fontes entram em ordem natural.
     Add { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila. Não vale para o que está sendo convertido.
     Remove { id: BookId },
@@ -52,6 +54,7 @@ pub enum Event {
     /// Também emitido quando a Fonte já esperava na Fila, com o mesmo `id`.
     Added {
         id: BookId,
+        /// O arquivo ou a pasta da Fonte; a primeira imagem, se são soltas.
         source: PathBuf,
         title: String,
     },
@@ -107,10 +110,13 @@ impl Core {
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
-                for source in sources {
+                for source in Source::group(sources) {
                     let id = self.queue().add(&source);
-                    let title = book::title(&source);
-                    on_event(Event::Added { id, source, title });
+                    on_event(Event::Added {
+                        id,
+                        title: source.title(),
+                        source: source.path().to_path_buf(),
+                    });
                 }
             }
             Command::Remove { id } => {
@@ -150,7 +156,7 @@ impl Core {
     fn convert(
         &self,
         id: BookId,
-        source: &Path,
+        source: &Source,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.

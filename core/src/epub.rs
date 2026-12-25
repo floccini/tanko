@@ -15,6 +15,8 @@ const SCREEN: (u32, u32) = (1272, 1696);
 pub struct EpubWriter<W: Write + Seek> {
     zip: ZipWriter<W>,
     pages: usize,
+    /// Onde cada Capítulo começa.
+    chapters: Vec<(usize, String)>,
 }
 
 fn stored() -> SimpleFileOptions {
@@ -40,6 +42,7 @@ impl<W: Write + Seek> EpubWriter<W> {
         let mut epub = Self {
             zip: ZipWriter::new(out),
             pages: 0,
+            chapters: Vec::new(),
         };
         // O mimetype precisa ser a primeira entrada, sem compressão.
         epub.add("mimetype", b"application/epub+zip", stored())?;
@@ -64,6 +67,11 @@ impl<W: Write + Seek> EpubWriter<W> {
         self.zip.write_all(data).map_err(Error::write)
     }
 
+    /// A próxima Página abre um Capítulo.
+    pub fn chapter(&mut self, label: &str) {
+        self.chapters.push((self.pages, label.to_string()));
+    }
+
     /// Acrescenta a próxima Página. A primeira também é a Capa.
     pub fn page(&mut self, jpeg: &[u8], width: u32, height: u32) -> Result<(), Error> {
         let i = self.pages;
@@ -80,7 +88,7 @@ impl<W: Write + Seek> EpubWriter<W> {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
-<head><title>{n}</title><meta name="viewport" content="width={screen_w}, height={screen_h}"/><link rel="stylesheet" type="text/css" href="style.css"/></head>
+<head><title>Página {n}</title><meta name="viewport" content="width={screen_w}, height={screen_h}"/><link rel="stylesheet" type="text/css" href="style.css"/></head>
 <body><div><img src="images/p{i:05}.jpg" alt="{n}" width="{w}" height="{h}" style="width:{w}px;height:{h}px;margin-left:{left}px;margin-top:{top}px"/></div></body>
 </html>"#
         );
@@ -141,12 +149,26 @@ impl<W: Write + Seek> EpubWriter<W> {
 </package>"#
         );
         self.add("OEBPS/content.opf", opf.as_bytes(), deflated())?;
+        // As Páginas antes do primeiro Capítulo ficam sob o título do Livro.
+        let mut links = String::new();
+        let mut points = String::new();
+        let opening = (self.chapters.first().is_none_or(|c| c.0 > 0)).then(|| (0, title.clone()));
+        let chapters = self.chapters.iter().map(|(page, l)| (*page, escape(l)));
+        for (order, (page, label)) in opening.into_iter().chain(chapters).enumerate() {
+            let order = order + 1;
+            links.push_str(&format!(
+                r#"<li><a href="p{page:05}.xhtml">{label}</a></li>"#
+            ));
+            points.push_str(&format!(
+                r#"<navPoint id="c{order}" playOrder="{order}"><navLabel><text>{label}</text></navLabel><content src="p{page:05}.xhtml"/></navPoint>"#
+            ));
+        }
         let nav = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>{title}</title></head>
-<body><nav epub:type="toc"><ol><li><a href="p00000.xhtml">{title}</a></li></ol></nav></body>
+<body><nav epub:type="toc"><ol>{links}</ol></nav></body>
 </html>"#
         );
         self.add("OEBPS/nav.xhtml", nav.as_bytes(), deflated())?;
@@ -155,7 +177,7 @@ impl<W: Write + Seek> EpubWriter<W> {
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
 <head><meta name="dtb:uid" content="{id}"/></head>
 <docTitle><text>{title}</text></docTitle>
-<navMap><navPoint id="c1" playOrder="1"><navLabel><text>{title}</text></navLabel><content src="p00000.xhtml"/></navPoint></navMap>
+<navMap>{points}</navMap>
 </ncx>"#
         );
         self.add("OEBPS/toc.ncx", ncx.as_bytes(), deflated())?;

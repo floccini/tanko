@@ -112,8 +112,6 @@ jobs:
 
   app-macos:
     name: App no macOS
-    # Minutos de macOS custam caro: só na main e nas releases.
-    if: inputs.versao != '' || github.ref == 'refs/heads/main'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

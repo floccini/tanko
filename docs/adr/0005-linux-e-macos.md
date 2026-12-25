@@ -10,7 +10,7 @@ A spec (#1) previa só Windows. Em 2026-12-24 passamos a publicar também Linux,
 
 - O app do macOS leva só a assinatura local ("ad-hoc"), sem notarização: não há conta paga de desenvolvedor da Apple. Quem instala precisa liberar o app uma vez.
 - No Linux o `productName` é `Tanko`, porque o nome de um pacote deb não aceita "ō". A janela e o menu continuam com "Tankō".
-- O job do macOS roda só na main e nas releases, porque os minutos custam caro.
+- O job do macOS roda em todo envio, como os do Windows e do Linux. Enquanto o repositório era privado, ele rodava só na main e nas releases, porque os minutos custavam caro; com o repositório público, os runners padrão não gastam cota.
 - Para a atualização automática (#18): o atualizador do Tauri troca o AppImage no Linux e o `.app` no macOS. Os dois já são gerados; faltam as chaves e os arquivos do atualizador. Quem instala por deb ou rpm precisa de outra decisão lá.
 
 ## O que muda entre os sistemas

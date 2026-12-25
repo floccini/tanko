@@ -86,6 +86,7 @@ fn main() -> ExitCode {
         | Event::Images { .. }
         | Event::Thumbnail { .. }
         | Event::PreviewFailed { .. }
+        | Event::EpubEstimate { .. }
         | Event::Skipped { .. }
         | Event::Settings { .. }
         | Event::SettingsNotSaved { .. }

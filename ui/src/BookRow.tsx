@@ -18,6 +18,7 @@ import { useState } from "react";
 import { openSendToKindle, type SendToKindle } from "./core";
 import { Cover } from "./Cover";
 import { errorText } from "./errors";
+import { SizeWarning } from "./SizeWarning";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
 import { checkbox } from "./styles";
@@ -79,6 +80,8 @@ type Props = {
   book: QueuedBook;
   /** Muda quando a Capa precisa ser pedida de novo. */
   version: string;
+  /** Muda quando o tamanho do EPUB precisa ser estimado de novo; vazio se não vai sair um. */
+  estimateVersion: string;
   /** Ausente quando o Livro não pode entrar em uma Junção. */
   selected?: boolean;
   onSelect: (selected: boolean) => void;
@@ -93,6 +96,7 @@ type Props = {
 export function BookRow({
   book,
   version,
+  estimateVersion,
   selected,
   onSelect,
   onUnjoin,
@@ -151,6 +155,12 @@ export function BookRow({
               ? texts.incomplete(state.missing.length)
               : texts.states[state.step]}
         </p>
+        {estimateVersion && state.step !== "done" && state.step !== "converting" && !missing && (
+          <SizeWarning
+            key={`${estimateVersion} ${book.source} ${book.parts.map((part) => part.id).join()}`}
+            id={book.id}
+          />
+        )}
         {state.step === "converting" && (
           <Progress.Root
             aria-label={texts.progressLabel(book.name)}

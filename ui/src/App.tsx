@@ -96,6 +96,7 @@ export function App() {
         case "images":
         case "thumbnail":
         case "previewFailed":
+        case "epubEstimate":
           break;
         default:
           dispatch(event);
@@ -265,11 +266,24 @@ export function App() {
     if (chosen) await send({ type: "locate", id, sources: [chosen].flat() });
   }
 
+  // O que muda o tamanho do EPUB. Vazio quando não há o que estimar; espera a
+  // escolha ser gravada, porque o núcleo a lê do disco.
+  const estimateVersion =
+    format === "epub" && !saving && profiles && choices
+      ? JSON.stringify([
+          profiles.selected,
+          choices.readingDirection,
+          choices.doublePages,
+          choices.adjustments,
+        ])
+      : "";
+
   const row = (book: QueuedBook) => (
     <BookRow
       key={book.id}
       book={book}
       version={choices?.readingDirection ?? ""}
+      estimateVersion={estimateVersion}
       selected={joinable.includes(book) ? selection.includes(book.id) : undefined}
       onSelect={(selected) =>
         setSelection((ids) =>

@@ -198,6 +198,12 @@ pub enum Event {
         id: BookId,
         books: Vec<Restored>,
     },
+    /// A busca da Capa na internet começou (`active`) ou acabou, com ou sem
+    /// resultado. A Capa nova, se houver, chega antes do fim.
+    CoverSearch {
+        id: BookId,
+        active: bool,
+    },
     /// Os dados, a Capa ou a ordem de um Livro mudaram.
     Edited {
         id: BookId,
@@ -460,6 +466,12 @@ impl Drop for Searching<'_> {
     }
 }
 
+/// Libera a conversão do Livro e avisa que a Capa dele não muda mais.
+fn finish(searching: &mut Searching, id: BookId, on_event: &mut dyn FnMut(Event)) {
+    searching.done(id);
+    on_event(Event::CoverSearch { id, active: false });
+}
+
 /// O que se procura para um Livro: o nome da série e o volume. Um capítulo sem
 /// volume leva a capa do primeiro.
 fn search_key(details: &Details) -> Option<(String, u32)> {
@@ -504,13 +516,44 @@ impl Core {
         self
     }
 
-    /// Completa o autor e a capa da internet dos Livros que esperam sem eles.
-    /// Cada nome é procurado uma vez, e a falta de resposta encerra a busca.
+    /// Completa o autor e a capa da internet dos Livros que esperam sem eles,
+    /// avisando de quais a Capa ainda pode mudar.
     fn search_online(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
-        let Some(web) = &self.web else { return };
-        if settings::load(&self.folders.data).skip_author_search {
+        if self.web.is_none() || settings::load(&self.folders.data).skip_author_search {
             return;
         }
+        let without_cover: Vec<BookId> = {
+            let queue = self.queue();
+            let waits = |id: &BookId| {
+                queue.get(*id).is_some_and(|entry| {
+                    entry.book.is_none()
+                        && entry.web_cover.is_none()
+                        && search_key(&entry.details).is_some()
+                })
+            };
+            ids.iter().copied().filter(waits).collect()
+        };
+        for &id in &without_cover {
+            on_event(Event::CoverSearch { id, active: true });
+        }
+        let mut finished = HashSet::new();
+        self.look_up(ids, &mut |event| {
+            if let Event::CoverSearch { id, .. } = event {
+                finished.insert(id);
+            }
+            on_event(event);
+        });
+        // Sem resposta, a busca para no meio: os que faltavam acabam aqui.
+        for id in without_cover {
+            if !finished.contains(&id) {
+                on_event(Event::CoverSearch { id, active: false });
+            }
+        }
+    }
+
+    /// Cada nome é procurado uma vez, e a falta de resposta encerra a busca.
+    fn look_up(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        let Some(web) = &self.web else { return };
         let mut searching = Searching::new(self, ids);
         let wants_author = |entry: &queue::Entry| !entry.edited && entry.details.author.is_empty();
         let mut works = HashMap::new();
@@ -524,7 +567,7 @@ impl Core {
                 .filter(|entry| wants_author(entry) || entry.web_cover.is_none())
                 .and_then(|entry| search_key(&entry.details));
             let Some(key) = wanted else {
-                searching.done(id);
+                finish(&mut searching, id, on_event);
                 continue;
             };
             if !works.contains_key(&key.0) {
@@ -534,7 +577,7 @@ impl Core {
                 works.insert(key.0.clone(), work);
             }
             let Some(work) = works[&key.0].clone() else {
-                searching.done(id);
+                finish(&mut searching, id, on_event);
                 continue;
             };
             // O usuário pode ter mexido no Livro enquanto a resposta vinha.
@@ -572,7 +615,7 @@ impl Core {
                     entry.web_cover.is_some()
                 });
             }
-            searching.done(id);
+            finish(&mut searching, id, on_event);
         }
     }
 

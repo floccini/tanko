@@ -142,6 +142,8 @@ export function BookRow({
         key={book.source}
         id={book.id}
         choice={null}
+        // Uma escolha do usuário não muda com o que a busca trouxer.
+        busy={book.searching && book.cover === null && book.ownCover === null}
         version={`${book.cover} ${book.ownCover} ${book.webCover} ${book.parts.map((part) => part.id).join()} ${version}`}
         className="h-16 w-12"
       />

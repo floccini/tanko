@@ -65,8 +65,15 @@ export const texts = {
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
+  estimate: {
+    tooLarge: (megabytes: number) =>
+      `Estimativa: o EPUB deve ficar com cerca de ${megabytes} MB, e o Send to Kindle aceita até 200 MB. Para copiar por cabo, escolha MOBI.`,
+    close: (megabytes: number) =>
+      `Estimativa: o EPUB deve ficar com cerca de ${megabytes} MB, perto do limite de 200 MB do Send to Kindle. Ele pode ser recusado.`,
+  },
   sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
+  emptyQueue: "Fila vazia",
   states: {
     waiting: "Na Fila",
     converting: "Convertendo…",
@@ -101,8 +108,10 @@ export const texts = {
   convertAnyway: "Converter mesmo assim",
   volume: (volume: number) => `Volume ${volume}`,
   join: {
-    select: (name: string) => `Selecionar “${name}” para juntar`,
+    select: (name: string) => `Selecionar “${name}”`,
     button: (count: number) => `Juntar ${count} Livros`,
+    selectAll: "Selecionar todos",
+    convert: (count: number) => (count === 1 ? "Converter 1 Livro" : `Converter ${count} Livros`),
     hint: "Marque dois ou mais Livros para juntar em um só.",
     label: (count: number) => `Junção de ${count} Fontes`,
     undo: "Desfazer Junção",

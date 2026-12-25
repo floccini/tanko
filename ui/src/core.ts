@@ -78,8 +78,10 @@ export type CoreCommand =
   | { type: "thumbnail"; id: number; cover: CoverChoice | null }
   | { type: "remove"; id: number }
   | { type: "locate"; id: number; sources: string[] }
+  | { type: "estimateEpub"; id: number }
   | { type: "convertAnyway"; id: number; format: Format }
   | { type: "convertQueue"; format: Format }
+  | { type: "convertSelected"; ids: number[]; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
   | { type: "setReadingDirection"; direction: ReadingDirection }
@@ -111,11 +113,15 @@ export type BookEvent =
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 
+/** O tamanho previsto do EPUB, e como se compara ao limite do Send to Kindle. */
+export type Estimate = { bytes: number; verdict: "fits" | "close" | "tooLarge" };
+
 /** As respostas sobre as imagens de uma Fonte, que não mudam a Fila. */
 type PreviewEvent =
   | { type: "images"; id: number; images: ImageRef[] }
   | { type: "thumbnail"; id: number; cover: CoverChoice | null; jpeg: string }
-  | { type: "previewFailed"; id: number; cover: CoverChoice | null; error: CoreError };
+  | { type: "previewFailed"; id: number; cover: CoverChoice | null; error: CoreError }
+  | { type: "epubEstimate"; id: number; estimate: Estimate | null };
 
 export type CoreEvent =
   | BookEvent
@@ -153,6 +159,11 @@ export async function thumbnail(id: number, cover: CoverChoice | null) {
 export async function listImages(id: number) {
   const answer = await ask({ type: "listImages", id });
   return answer.type === "images" ? answer.images : null;
+}
+
+export async function estimateEpub(id: number) {
+  const answer = await ask({ type: "estimateEpub", id });
+  return answer.type === "epubEstimate" ? answer.estimate : null;
 }
 
 /** Mostra o arquivo do Livro na pasta dele. */

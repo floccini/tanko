@@ -1,4 +1,5 @@
-//! A Fila e os Concluídos, na ordem em que os Livros entraram.
+//! A Fila, na ordem em que os Livros entraram, e os Concluídos, na ordem em que
+//! ficaram prontos.
 
 use std::{collections::VecDeque, path::PathBuf};
 
@@ -310,13 +311,16 @@ impl Queue {
         self.current != Some(id) && self.entries.iter().any(|e| e.id == id && e.book.is_none())
     }
 
-    /// Abre uma conversão com tudo o que ainda não ficou pronto. `false` se já
-    /// há uma em andamento.
-    pub fn run_pending(&mut self, format: Format) -> bool {
+    /// Abre uma conversão com o que ainda não ficou pronto: tudo, ou só os
+    /// Livros `only`. `false` se já há uma em andamento.
+    pub fn run_pending(&mut self, format: Format, only: Option<&[BookId]>) -> bool {
         if self.run.is_some() {
             return false;
         }
-        let pending = self.entries.iter().filter(|e| e.book.is_none());
+        let pending = self
+            .entries
+            .iter()
+            .filter(|e| e.book.is_none() && only.is_none_or(|ids| ids.contains(&e.id)));
         self.run = Some(
             pending
                 .map(|e| Job {
@@ -387,13 +391,20 @@ impl Queue {
 
     pub fn finish(&mut self, id: BookId, result: &Result<Option<Done>, Error>) {
         self.current = None;
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+        if let Some(at) = self.entries.iter().position(|e| e.id == id) {
+            let entry = &mut self.entries[at];
             // Pulado não fica pronto nem falha: continua esperando.
             let done = result.as_ref().ok().and_then(Option::as_ref);
             entry.book = done.map(|done| done.book.clone());
             entry.missing = done.map_or_else(Vec::new, |done| done.missing.clone());
             entry.send_to_kindle = done.and_then(|done| done.send_to_kindle);
             entry.error = result.as_ref().err().cloned();
+            // O pronto vai para o fim: os Concluídos saem na ordem em que
+            // ficaram prontos.
+            if done.is_some() {
+                let entry = self.entries.remove(at);
+                self.entries.push(entry);
+            }
         }
     }
 

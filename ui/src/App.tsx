@@ -1,10 +1,11 @@
 import { Button } from "@base-ui/react/button";
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Check, Minus } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AdvancedOptions, type Choices } from "./AdvancedOptions";
@@ -29,10 +30,12 @@ import { PanelFailure } from "./Failure";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
-import { primary, quiet } from "./styles";
+import { checkbox, primary, quiet } from "./styles";
 import { UpdateNotice } from "./UpdateNotice";
 
 const formats: Format[] = ["mobi", "azw3", "epub"];
+/** Onde a tela lembra se o usuário recolheu os Concluídos. */
+const doneCollapsed = "tanko.doneCollapsed";
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -59,6 +62,16 @@ export function App() {
 
   const [editing, setEditing] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
+
+  // Ao fim de uma conversão, os Concluídos aparecem mesmo que ainda haja uma
+  // Fila comprida acima deles.
+  const doneList = useRef<HTMLDivElement>(null);
+  const [doneOpen, setDoneOpen] = useState(() => localStorage.getItem(doneCollapsed) === null);
+  useEffect(() => {
+    if (!converting && summary.done > 0) {
+      doneList.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [converting, summary.done]);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
@@ -95,6 +108,7 @@ export function App() {
         case "images":
         case "thumbnail":
         case "previewFailed":
+        case "epubEstimate":
           break;
         default:
           dispatch(event);
@@ -224,6 +238,9 @@ export function App() {
       if (event.type === "completed" || event.type === "failed" || event.type === "skipped") {
         const key = step[event.type];
         setSummary((s) => ({ ...s, [key]: s[key] + 1 }));
+        // Recolhidos ou não, o que acabou de ficar pronto aparece. A escolha
+        // guardada é só a que o usuário fez.
+        if (event.type === "completed") setDoneOpen(true);
       }
     });
     running.current -= 1;
@@ -264,11 +281,24 @@ export function App() {
     if (chosen) await send({ type: "locate", id, sources: [chosen].flat() });
   }
 
+  // O que muda o tamanho do EPUB. Vazio quando não há o que estimar; espera a
+  // escolha ser gravada, porque o núcleo a lê do disco.
+  const estimateVersion =
+    format === "epub" && !saving && profiles && choices
+      ? JSON.stringify([
+          profiles.selected,
+          choices.readingDirection,
+          choices.doublePages,
+          choices.adjustments,
+        ])
+      : "";
+
   const row = (book: QueuedBook) => (
     <BookRow
       key={book.id}
       book={book}
       version={choices?.readingDirection ?? ""}
+      estimateVersion={estimateVersion}
       selected={joinable.includes(book) ? selection.includes(book.id) : undefined}
       onSelect={(selected) =>
         setSelection((ids) =>
@@ -291,7 +321,8 @@ export function App() {
 
   // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
   const pending = books.filter((b) => b.state.step !== "done");
-  const finished = books.filter((b) => b.state.step === "done");
+  // O que acabou de ficar pronto vem primeiro.
+  const finished = books.filter((b) => b.state.step === "done").reverse();
   // Com um Livro só não há o que juntar. Os que sumiram ou estão sendo
   // convertidos ficam de fora.
   const candidates = pending.filter(
@@ -307,11 +338,11 @@ export function App() {
   return (
     <main className="flex h-full flex-col gap-4 overflow-auto p-6">
       <section
-        className={`flex min-h-44 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+        className={`flex min-h-72 flex-1 shrink-0 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
           dragging ? "border-accent" : "border-line"
         }`}
       >
-        {pending.length === 0 ? (
+        {books.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-auto text-center">
             <BookOpen aria-hidden className="size-10 shrink-0 text-muted" />
             <h1 className="text-lg font-semibold">{texts.dropTitle}</h1>
@@ -328,7 +359,7 @@ export function App() {
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
+              <h1 className="font-semibold">{pending.length > 0 ? texts.queue(pending.length) : texts.emptyQueue}</h1>
               <div className="flex flex-wrap gap-2">
                 {chosen.length > 1 && (
                   <Button className={quiet} onClick={() => join(chosen)}>
@@ -343,21 +374,48 @@ export function App() {
                 </Button>
               </div>
             </div>
+            {joinable.length > 0 && (
+              // O recuo alinha esta caixinha com as das linhas.
+              <label className="-mb-1 flex w-fit cursor-pointer items-center gap-3 pl-[13px] text-sm">
+                <Checkbox.Root
+                  checked={chosen.length === joinable.length}
+                  indeterminate={chosen.length > 0 && chosen.length < joinable.length}
+                  onCheckedChange={(all) => setSelection(all ? joinable.map((b) => b.id) : [])}
+                  className={checkbox}
+                >
+                  <Checkbox.Indicator>
+                    {chosen.length === joinable.length ? (
+                      <Check aria-hidden className="size-4" />
+                    ) : (
+                      <Minus aria-hidden className="size-4" />
+                    )}
+                  </Checkbox.Indicator>
+                </Checkbox.Root>
+                {texts.join.selectAll}
+              </label>
+            )}
             {chosen.length === 1 && <p className="text-sm text-muted">{texts.join.hint}</p>}
-            <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
-              {pending.map(row)}
-            </ul>
+            <div className="relative flex min-h-0 flex-1 basis-0 flex-col gap-4 overflow-auto">
+              {pending.length > 0 && <ul className="flex flex-col gap-2">{pending.map(row)}</ul>}
+              {finished.length > 0 && (
+                <DoneBooks
+                  ref={doneList}
+                  count={finished.length}
+                  open={doneOpen}
+                  onOpenChange={(open) => {
+                    setDoneOpen(open);
+                    if (open) localStorage.removeItem(doneCollapsed);
+                    else localStorage.setItem(doneCollapsed, "1");
+                  }}
+                  onClear={() => void send({ type: "clearDone" })}
+                >
+                  {finished.map(row)}
+                </DoneBooks>
+              )}
+            </div>
           </>
         )}
       </section>
-
-      {finished.length > 0 && (
-        <div className="flex max-h-64 shrink-0 flex-col">
-          <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
-            {finished.map(row)}
-          </DoneBooks>
-        </div>
-      )}
 
       <div aria-live="polite" className="text-sm empty:hidden">
         {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
@@ -461,9 +519,21 @@ export function App() {
           <Button
             className={`${primary} ml-auto`}
             disabled={!format || pending.length === 0 || converting || saving}
-            onClick={() => format && void convert({ type: "convertQueue", format })}
+            // Com Livros marcados, só eles; sem nenhum, a Fila inteira.
+            onClick={() =>
+              format &&
+              void convert(
+                chosen.length > 0
+                  ? { type: "convertSelected", ids: chosen, format }
+                  : { type: "convertQueue", format },
+              )
+            }
           >
-            {converting ? texts.converting : texts.convert}
+            {converting
+              ? texts.converting
+              : chosen.length > 0
+                ? texts.join.convert(chosen.length)
+                : texts.convert}
           </Button>
         </div>
         <UpdateNotice />

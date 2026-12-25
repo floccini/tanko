@@ -106,10 +106,16 @@ pub enum Command {
         #[serde(default)]
         cover: Option<CoverChoice>,
     },
+    /// Estima o tamanho do EPUB de um Livro que espera na Fila, com o Perfil e
+    /// os ajustes guardados. Não grava nada; a resposta é
+    /// [`Event::EpubEstimate`].
+    EstimateEpub { id: BookId },
     /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
     ConvertQueue { format: Format },
+    /// Como [`Command::ConvertQueue`], só com os Livros pedidos, na ordem da Fila.
+    ConvertSelected { ids: Vec<BookId>, format: Format },
     /// Converte um Livro da Fila sem as imagens corrompidas, no Formato
     /// pedido. Havendo uma conversão em andamento, ele entra no fim dela.
     ConvertAnyway { id: BookId, format: Format },
@@ -216,6 +222,12 @@ pub enum Event {
         id: BookId,
         cover: Option<CoverChoice>,
         error: Error,
+    },
+    /// Sem `estimate` quando a Fonte não pôde ser lida; a conversão é quem
+    /// explica o motivo.
+    EpubEstimate {
+        id: BookId,
+        estimate: Option<Estimate>,
     },
     /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
     Waiting {
@@ -331,6 +343,39 @@ pub enum SendToKindle {
     TooLarge,
 }
 
+/// O tamanho previsto de um EPUB, antes da conversão. É aproximado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Estimate {
+    pub bytes: u64,
+    pub verdict: Fit,
+}
+
+/// Como o tamanho previsto se compara ao limite do Send to Kindle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fit {
+    Fits,
+    /// Perto o bastante para o erro da estimativa fazer diferença.
+    Close,
+    TooLarge,
+}
+
+/// A partir de quanto a estimativa já não garante que o EPUB caiba.
+const CLOSE_TO_LIMIT: u64 = SEND_TO_KINDLE_LIMIT / 10 * 9;
+
+impl Estimate {
+    fn new(bytes: u64) -> Self {
+        let verdict = if bytes > SEND_TO_KINDLE_LIMIT {
+            Fit::TooLarge
+        } else if bytes > CLOSE_TO_LIMIT {
+            Fit::Close
+        } else {
+            Fit::Fits
+        };
+        Self { bytes, verdict }
+    }
+}
+
 /// Limite por arquivo da página. Em milhões de bytes, a leitura mais cautelosa
 /// de "200 MB".
 const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
@@ -366,6 +411,8 @@ pub struct Core {
     question: Mutex<Question>,
     answered: Condvar,
     saving: Mutex<()>,
+    /// Uma estimativa de cada vez, para uma Fila grande não ocupar a máquina.
+    estimating: Mutex<()>,
     /// Sem isto, o núcleo não sai para a internet.
     web: Option<Box<dyn Web>>,
     /// Os Livros com busca em andamento, que a conversão espera.
@@ -443,6 +490,7 @@ impl Core {
             question: Mutex::default(),
             answered: Condvar::new(),
             saving: Mutex::default(),
+            estimating: Mutex::default(),
             web: None,
             searching: Mutex::default(),
             searched: Condvar::new(),
@@ -623,8 +671,15 @@ impl Core {
             Command::Unjoin { id } => self.unjoin(id, &mut on_event),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::Thumbnail { id, cover } => self.thumbnail(id, cover, &mut on_event),
+            Command::EstimateEpub { id } => self.estimate_epub(id, &mut on_event),
             Command::ConvertQueue { format } => {
-                let ours = self.queue().run_pending(format);
+                let ours = self.queue().run_pending(format, None);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::ConvertSelected { ids, format } => {
+                let ours = self.queue().run_pending(format, Some(&ids));
                 if ours {
                     self.run(&mut on_event);
                 }
@@ -828,6 +883,31 @@ impl Core {
                 cover: asked,
                 error,
             },
+        });
+    }
+
+    fn estimate_epub(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
+        let _one = self
+            .estimating
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = self.queue().get(id).filter(|e| e.book.is_none()).cloned();
+        let Some(entry) = entry else {
+            return on_event(Event::EpubEstimate { id, estimate: None });
+        };
+        let settings = settings::load(&self.folders.data);
+        let options = book::Options {
+            profile: self.selected_profile(),
+            adjustments: settings.adjustments,
+            format: Format::Epub,
+            direction: settings.reading_direction,
+            double_pages: settings.double_pages,
+            skip_corrupt: true,
+        };
+        let estimate = preview(|| book::estimate_epub(&entry.source, &options));
+        on_event(Event::EpubEstimate {
+            id,
+            estimate: estimate.ok().map(Estimate::new),
         });
     }
 

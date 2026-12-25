@@ -683,6 +683,9 @@ export function App() {
           <Preview
             book={previewed}
             direction={choices.readingDirection}
+            onKeepWhole={(image, keepWhole) =>
+              send({ type: "setKeepWhole", id: previewed.id, image, keepWhole })
+            }
             onClose={() => setPreviewing(null)}
           />
         </ErrorBoundary>

@@ -2,7 +2,7 @@
 //! ficaram prontos.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{BTreeSet, HashSet, VecDeque},
     path::PathBuf,
 };
 
@@ -33,6 +33,10 @@ pub struct Entry {
     /// nenhuma, a Capa é a primeira imagem.
     #[serde(default)]
     pub web_cover: Option<String>,
+    /// As imagens marcadas com "Não dividir", pela chave. Em uma Junção, as
+    /// chaves levam o número da Fonte, como as da Capa.
+    #[serde(default)]
+    pub whole: BTreeSet<String>,
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
@@ -117,6 +121,7 @@ impl Entry {
             cover: None,
             own_cover: None,
             web_cover: None,
+            whole: BTreeSet::new(),
             book: None,
             book_parts: Vec::new(),
             missing: Vec::new(),
@@ -159,6 +164,7 @@ pub struct Next {
     pub source: Source,
     pub details: Details,
     pub cover: Option<String>,
+    pub whole: BTreeSet<String>,
     /// Ver [`Entry::external_cover`].
     pub external_cover: Option<String>,
     pub format: Format,
@@ -266,6 +272,15 @@ impl Queue {
             _ => source::part_key(first.id, key),
         });
         let own_cover = first.own_cover.clone();
+        let whole = chosen
+            .iter()
+            .flat_map(|e| {
+                e.whole.iter().map(|key| match e.source {
+                    Source::Joined(_) => key.clone(),
+                    _ => source::part_key(e.id, key),
+                })
+            })
+            .collect();
         let replaces: Vec<BookId> = chosen.iter().map(|e| e.id).collect();
         let parts: Vec<source::Part> = chosen.iter().flat_map(|e| e.parts()).collect();
         let details = Details::joined(&parts);
@@ -273,6 +288,7 @@ impl Queue {
         let entry = Entry {
             cover,
             own_cover,
+            whole,
             ..Entry::waiting(self.last_id, Source::Joined(parts), details)
         };
         self.entries.retain(|e| !replaces.contains(&e.id));
@@ -292,6 +308,14 @@ impl Queue {
         let Source::Joined(parts) = &self.entries[at].source else {
             return None;
         };
+        // As marcas voltam cada uma para o Livro da imagem, também as feitas
+        // depois da Junção.
+        let whole = &self.entries[at].whole;
+        let of = |id: BookId| {
+            let prefix = source::part_key(id, "");
+            let keys = whole.iter().filter_map(|key| key.strip_prefix(&prefix));
+            keys.map(str::to_string).collect()
+        };
         let books: Vec<Entry> = parts
             .iter()
             .cloned()
@@ -300,6 +324,7 @@ impl Queue {
                 cover: part.cover,
                 own_cover: part.own_cover,
                 web_cover: part.web_cover,
+                whole: of(part.id),
                 ..Entry::waiting(part.id, part.source, part.details)
             })
             .collect();
@@ -428,6 +453,7 @@ impl Queue {
             source: entry.source.clone(),
             details: entry.details.clone(),
             cover: entry.cover.clone(),
+            whole: entry.whole.clone(),
             external_cover: entry.external_cover().map(str::to_string),
             format: job.format,
             skip_corrupt: job.skip_corrupt,

@@ -98,6 +98,7 @@ export type CoreCommand =
   | { type: "join"; ids: number[] }
   | { type: "reorder"; id: number; parts: number[] }
   | { type: "unjoin"; id: number }
+  | { type: "setKeepWhole"; id: number; image: string; keepWhole: boolean }
   | { type: "listImages"; id: number }
   | { type: "previewImage"; id: number; image: string; session: number }
   | { type: "closePreview"; session: number }
@@ -163,6 +164,8 @@ type PreviewEvent =
       original: string;
       mime: string;
       pages: string[];
+      /** `null` quando "Não dividir" não vale para a imagem. */
+      keepWhole: boolean | null;
     }
   | { type: "imagePreviewFailed"; id: number; image: string; error: CoreError }
   | { type: "measuring"; id: number; done: number; total: number };

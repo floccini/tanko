@@ -72,6 +72,7 @@ export const texts = {
     measuring: "Medindo o contraste do Livro inteiro…",
     source: "Na Fonte",
     sourceImage: "A imagem como está na Fonte",
+    keepWhole: "Não dividir",
     pages: (count: number) => (count === 1 ? "No Kindle: 1 Página" : `No Kindle: ${count} Páginas`),
     page: (number: number) => `Página ${number} desta imagem`,
     previous: "Imagem anterior",

@@ -1,0 +1,33 @@
+/** A Fila como a tela a vê: montada só com os eventos do núcleo. */
+import type { BookEvent, CoreError } from "./core";
+
+export type BookState =
+  | { step: "waiting" }
+  | { step: "converting"; done: number; total: number | null }
+  | { step: "done"; book: string }
+  | { step: "failed"; error: CoreError };
+
+export type QueuedBook = { id: number; source: string; title: string; state: BookState };
+
+export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[] {
+  const update = (state: BookState) =>
+    books.map((book) => (book.id === event.id ? { ...book, state } : book));
+
+  switch (event.type) {
+    case "added": {
+      if (books.some((book) => book.id === event.id)) return books;
+      const { id, source, title } = event;
+      return [...books, { id, source, title, state: { step: "waiting" } }];
+    }
+    case "removed":
+      return books.filter((book) => book.id !== event.id);
+    case "started":
+      return update({ step: "converting", done: 0, total: null });
+    case "progress":
+      return update({ step: "converting", done: event.done, total: event.total });
+    case "completed":
+      return update({ step: "done", book: event.book });
+    case "failed":
+      return update({ step: "failed", error: event.error });
+  }
+}

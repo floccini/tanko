@@ -16,7 +16,7 @@ fn encode(image: &RgbImage, format: ImageFormat) -> Vec<u8> {
 fn pages(sandbox: &Sandbox, images: &[(&str, Vec<u8>)]) -> Vec<DynamicImage> {
     let source = sandbox.cbz("f.cbz", images);
     let book = match sandbox.convert(&source).pop() {
-        Some(Event::Completed { book }) => book,
+        Some(Event::Completed { book, .. }) => book,
         other => panic!("esperava um Livro, veio {other:?}"),
     };
     read_mobi(&book)
@@ -147,7 +147,7 @@ fn original_keeps_jpeg_intact_and_only_changes_the_type_of_the_rest() {
     let source = sandbox.cbz("o.cbz", &[("1.jpg", jpeg(10)), ("2.png", red)]);
 
     let book = match sandbox.convert(&source).pop() {
-        Some(Event::Completed { book }) => book,
+        Some(Event::Completed { book, .. }) => book,
         other => panic!("esperava um Livro, veio {other:?}"),
     };
 
@@ -167,7 +167,7 @@ fn the_chosen_profile_is_remembered_and_an_unknown_one_is_refused() {
 
     assert_eq!(
         sandbox.select("kobo"),
-        [Event::Failed {
+        [Event::Rejected {
             error: Error::UnknownProfile {
                 name: "kobo".into()
             }

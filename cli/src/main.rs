@@ -34,23 +34,28 @@ fn main() -> ExitCode {
         data: temp.join("dados"),
     });
     let failed = Cell::new(false);
-    let select = profile.map(|id| Command::SelectProfile { id });
-    let mut on_event = |event| match event {
-        Event::Started { title } => eprintln!("Convertendo {title}"),
-        Event::Progress { done, total } => eprintln!("{done}/{total}"),
-        Event::Completed { book } => eprintln!("Pronto: {}", book.display()),
-        Event::Failed { error } => {
+    let mut report = |event| match event {
+        Event::Added { title, .. } => eprintln!("Convertendo {title}"),
+        Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
+        Event::Completed { book, .. } => eprintln!("Pronto: {}", book.display()),
+        Event::Failed { error, .. } | Event::Rejected { error } => {
             eprintln!("Falhou: {error:?}");
             failed.set(true);
         }
-        Event::Profiles { .. } => {}
+        Event::Started { .. } | Event::Removed { .. } | Event::Profiles { .. } => {}
     };
-    if let Some(select) = select {
-        core.execute(select, &mut on_event);
+    if let Some(id) = profile {
+        core.execute(Command::SelectProfile { id }, &mut report);
     }
     // Um Perfil recusado não pode virar um Livro no Perfil errado.
     if !failed.get() {
-        core.execute(Command::Convert { source }, &mut on_event);
+        core.execute(
+            Command::Add {
+                sources: vec![source],
+            },
+            &mut report,
+        );
+        core.execute(Command::ConvertQueue, &mut report);
     }
     let _ = std::fs::remove_dir_all(temp);
     if failed.get() {

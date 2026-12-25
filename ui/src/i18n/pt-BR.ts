@@ -1,20 +1,33 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
-  dropTitle: "Solte um CBZ aqui",
-  dropHint: "O Tankō gera um Livro em MOBI para o Kindle.",
-  choose: "Escolher arquivo",
-  chooseOther: "Escolher outro",
-  dialogTitle: "Escolher um CBZ",
+  dropTitle: "Solte seus CBZ aqui",
+  dropHint: "Cada arquivo vira um Livro em MOBI para o Kindle.",
+  choose: "Escolher arquivos",
+  chooseMore: "Adicionar",
+  dialogTitle: "Escolher arquivos CBZ",
   dialogFilter: "Mangá em CBZ",
-  onlyOne: "Por enquanto é um arquivo de cada vez. Fiquei com o primeiro.",
-  destination: "O Livro vai para a pasta Tankō, em Documentos.",
+  queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
+  states: {
+    waiting: "Na Fila",
+    converting: "Convertendo…",
+    done: "Livro pronto",
+    failed: "Não foi convertido",
+  },
+  remove: (title: string) => `Tirar “${title}” da Fila`,
+  progressLabel: (title: string) => `Progresso de “${title}”`,
+  summary: (done: number, failed: number) =>
+    [
+      done > 0 && (done === 1 ? "1 Livro pronto" : `${done} Livros prontos`),
+      failed > 0 && `${failed} com falha`,
+    ]
+      .filter(Boolean)
+      .join(", ") + ".",
+  destination: "Os Livros vão para a pasta Tankō, em Documentos.",
   profile: "Perfil",
   untested: "não testado",
   untestedHint: "Este Perfil ainda não foi conferido no aparelho.",
   convert: "Converter",
   converting: "Convertendo…",
-  progressLabel: "Progresso da conversão",
-  done: "Livro pronto",
   errors: {
     sourceNotFound: () => "Não achei este arquivo. Ele pode ter sido movido ou apagado.",
     unsupportedSource: () => "Por enquanto o Tankō só abre arquivos CBZ.",

@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    Error, Event, Folders,
+    Error, Folders,
     converter::Converter,
     epub::EpubWriter,
     page,
@@ -65,20 +65,22 @@ fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<Pat
     Ok(path)
 }
 
+/// O título de um Livro: o nome da Fonte, sem a extensão.
+pub fn title(source: &Path) -> String {
+    source
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+}
+
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
     source: &Path,
     profile: &Profile,
-    on_event: &mut dyn FnMut(Event),
+    on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
     let mut cbz = Cbz::open(source)?;
-    let title = source
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    on_event(Event::Started {
-        title: title.clone(),
-    });
+    let title = title(source);
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -102,16 +104,13 @@ pub fn make(
         } = page::render(&name, data, profile)?;
         jpeg.hash(&mut hash);
         epub.page(&jpeg, width, height)?;
-        on_event(Event::Progress {
-            done: page + 1,
-            total,
-        });
+        on_progress(page + 1, total);
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
     let built = work.0.join(format!("livro.{}", converter.extension()));
     converter.convert(&epub_path, &built)?;
     let path = publish(&built, &folders.books, &title, converter.extension())?;
-    on_event(Event::Progress { done: total, total });
+    on_progress(total, total);
     Ok(path)
 }

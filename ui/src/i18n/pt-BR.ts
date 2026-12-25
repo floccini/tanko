@@ -178,10 +178,12 @@ export const texts = {
   errors: {
     sourceNotFound: () => "Não achei esta Fonte. Ela pode ter sido movida ou apagada.",
     unsupportedSource: () =>
-      "O Tankō não abre este tipo de arquivo. Use CBZ, ZIP, uma pasta ou imagens JPEG, PNG ou WebP.",
+      "O Tankō não abre este tipo de arquivo. Use CBZ, ZIP, CB7, 7z, uma pasta ou imagens JPEG, PNG ou WebP.",
     unreadableSource: () => "Não consegui ler esta Fonte. O arquivo pode estar danificado.",
     passwordProtected: () =>
       "Este arquivo tem senha. Extraia as imagens com a senha e solte a pasta aqui.",
+    rarArchive: () =>
+      "Este arquivo é um RAR, mesmo que o nome diga outra coisa, e o Tankō ainda não abre RAR. Extraia as imagens e solte a pasta aqui.",
     noImages: () =>
       "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
     unsupportedImage: (name: string) =>

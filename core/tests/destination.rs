@@ -331,6 +331,7 @@ fn titles_windows_would_refuse_become_valid_file_names() {
             Some(&Event::Completed {
                 id,
                 book: sandbox.books().join(expected),
+                book_parts: Vec::new(),
                 send_to_kindle: None,
                 missing: vec![]
             }),

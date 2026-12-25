@@ -36,6 +36,10 @@ pub struct Entry {
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
+    /// Os arquivos do Livro pronto quando ele saiu em Partes; `book` é o
+    /// primeiro.
+    #[serde(default)]
+    pub book_parts: Vec<PathBuf>,
     /// Imagens que ficaram de fora do Livro pronto.
     #[serde(default)]
     pub missing: Vec<String>,
@@ -114,6 +118,7 @@ impl Entry {
             own_cover: None,
             web_cover: None,
             book: None,
+            book_parts: Vec::new(),
             missing: Vec::new(),
             send_to_kindle: None,
             error: None,
@@ -430,6 +435,7 @@ impl Queue {
             // Pulado não fica pronto nem falha: continua esperando.
             let done = result.as_ref().ok().and_then(Option::as_ref);
             entry.book = done.map(|done| done.book.clone());
+            entry.book_parts = done.map_or_else(Vec::new, |done| done.book_parts.clone());
             entry.missing = done.map_or_else(Vec::new, |done| done.missing.clone());
             entry.send_to_kindle = done.and_then(|done| done.send_to_kindle);
             entry.error = result.as_ref().err().cloned();
@@ -452,6 +458,7 @@ impl Queue {
 /// O que fica de um Livro convertido.
 pub struct Done {
     pub book: PathBuf,
+    pub book_parts: Vec<PathBuf>,
     pub missing: Vec<String>,
     pub send_to_kindle: Option<SendToKindle>,
 }

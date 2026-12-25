@@ -69,6 +69,12 @@ async fn download(
     updates: &Updates,
     tell: &impl Fn(Notice),
 ) -> tauri_plugin_updater::Result<()> {
+    // No Linux, só o AppImage se troca sozinho: o .deb e o .rpm pediriam a senha
+    // de administrador ao fechar.
+    #[cfg(target_os = "linux")]
+    if app.env().appimage.is_none() {
+        return Ok(());
+    }
     // Quem fecha o app não quer vê-lo reabrir depois de instalar.
     let updater = app.updater_builder().restart_after_install(false).build()?;
     let Some(update) = updater.check().await? else {

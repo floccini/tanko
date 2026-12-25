@@ -6,13 +6,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const windows = process.platform === "win32";
+const mac = process.platform === "darwin";
 const OLD = "0.0.1";
 const NEW = "0.0.2";
 const PORT = 8765;
@@ -49,8 +50,8 @@ const signing = {
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: PASSWORD,
 };
 
-const target = windows ? "nsis" : "appimage";
-const suffix = windows ? "-setup.exe" : ".AppImage";
+const target = windows ? "nsis" : mac ? "app" : "appimage";
+const suffix = windows ? "-setup.exe" : mac ? ".app.tar.gz" : ".AppImage";
 
 function build(version) {
   const config = join(work, `${version}.json`);
@@ -65,22 +66,28 @@ function build(version) {
       },
     },
   }));
+  const folder = resolve("target/release/bundle", mac ? "macos" : target);
+  rmSync(folder, { recursive: true, force: true });
   tauri(["build", "--bundles", target, "--config", config], signing);
-  const folder = resolve("target/release/bundle", target);
-  const name = readdirSync(folder).find((f) => f.includes(`_${version}_`) && f.endsWith(suffix));
+  const name = readdirSync(folder).find((f) => f.endsWith(suffix));
   if (!name) throw new Error(`não achei o pacote ${version} em ${folder}`);
   const file = join(work, `${version}${suffix}`);
   copyFileSync(join(folder, name), file);
+  // No macOS "instalar" é copiar o .app; o resto do teste o compara pela versão.
+  if (mac && version === OLD) cpSync(join(folder, "Tankō.app"), app, { recursive: true });
   return { file, signature: readFileSync(join(folder, `${name}.sig`), "utf8") };
 }
 
+const app = join(work, "instalado", "Tankō.app");
 const old = build(OLD);
 const fresh = build(NEW);
 
 // O endereço de teste.
 let downloads = 0;
 function serve(signature) {
-  const platform = windows ? "windows-x86_64" : "linux-x86_64";
+  const platform = windows
+    ? "windows-x86_64"
+    : mac ? `darwin-${process.arch === "arm64" ? "aarch64" : "x86_64"}` : "linux-x86_64";
   const server = createServer((request, response) => {
     if (request.url === "/latest.json") {
       response.setHeader("content-type", "application/json");
@@ -98,7 +105,7 @@ function serve(signature) {
 
 const data = windows
   ? join(process.env.APPDATA, "io.github.floccini.tanko")
-  : join(homedir(), ".local/share/io.github.floccini.tanko");
+  : join(homedir(), mac ? "Library/Application Support" : ".local/share", "io.github.floccini.tanko");
 const installed = join(work, "Tanko.AppImage");
 
 const powershell = (command) =>
@@ -108,13 +115,21 @@ const registry = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall
 function install() {
   if (windows) {
     execFileSync(old.file, ["/S"]);
-  } else {
+  } else if (!mac) {
     copyFileSync(old.file, installed);
     chmodSync(installed, 0o755);
   }
 }
 
 function version() {
+  if (mac) {
+    try {
+      const plist = join(app, "Contents/Info.plist");
+      return execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", plist], { encoding: "utf8" }).trim();
+    } catch {
+      return "pela metade";
+    }
+  }
   if (!windows) {
     const bytes = readFileSync(installed);
     if (bytes.equals(readFileSync(old.file))) return OLD;
@@ -135,14 +150,16 @@ function running() {
 
 /** Abre o app, espera e pede para a janela fechar, como o usuário faria. */
 async function openAndClose(wait) {
-  const app = windows
+  const program = windows
     ? join(powershell(`(Get-ItemProperty '${registry}').InstallLocation`).replaceAll('"', ""), "tanko.exe")
     : installed;
-  spawn(app, [], { stdio: "inherit", env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: "1" } });
+  if (mac) execFileSync("open", [app]);
+  else spawn(program, [], { stdio: "inherit", env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: "1" } });
   await until(running, 30, "o app abrir");
   await wait();
   check(running(), "o app continua aberto");
   if (windows) powershell("(Get-Process tanko).CloseMainWindow() | Out-Null");
+  else if (mac) execFileSync("osascript", ["-e", 'tell application id "io.github.floccini.tanko" to quit']);
   else execFileSync("wmctrl", ["-c", "Tankō"]);
   await until(() => !running(), 30, "o app fechar");
 }

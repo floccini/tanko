@@ -20,7 +20,7 @@ fn book(events: &[Event]) -> PathBuf {
 
 fn failure(events: &[Event]) -> Error {
     match events.last() {
-        Some(Event::Failed { error }) => error.clone(),
+        Some(Event::Failed { error, .. }) => error.clone(),
         other => panic!("esperava uma falha, veio {other:?}"),
     }
 }
@@ -118,13 +118,26 @@ fn progress_is_reported_until_completion() {
     assert_eq!(
         events,
         [
-            Event::Started { title: "p".into() },
-            Event::Progress { done: 1, total: 3 },
-            Event::Progress { done: 2, total: 3 },
-            Event::Progress { done: 3, total: 3 },
+            Event::Started { id: 1 },
+            Event::Progress {
+                id: 1,
+                done: 1,
+                total: 3
+            },
+            Event::Progress {
+                id: 1,
+                done: 2,
+                total: 3
+            },
+            Event::Progress {
+                id: 1,
+                done: 3,
+                total: 3
+            },
             Event::Completed {
+                id: 1,
                 book: path,
-                send_to_kindle: None,
+                send_to_kindle: None
             },
         ]
     );

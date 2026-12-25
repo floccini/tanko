@@ -9,12 +9,17 @@ mod epub;
 mod error;
 mod format;
 mod natural;
+mod queue;
 mod settings;
 mod source;
 
-use std::path::{Path, PathBuf};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use error::Error;
 pub use format::Format;
@@ -31,10 +36,20 @@ pub struct Folders {
     pub data: PathBuf,
 }
 
-#[derive(Debug, Clone)]
+/// Identifica um Livro na Fila enquanto o núcleo está aberto.
+pub type BookId = u64;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum Command {
-    /// Converte uma Fonte em um Livro.
-    Convert { source: PathBuf, format: Format },
+    /// Põe cada Fonte na Fila como um Livro. As soltas juntas entram em ordem
+    /// natural.
+    Add { sources: Vec<PathBuf> },
+    /// Tira um Livro da Fila. Não vale para o que está sendo convertido.
+    Remove { id: BookId },
+    /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
+    /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
+    ConvertQueue { format: Format },
     /// Pede as configurações guardadas.
     LoadSettings,
     /// Lembra o Formato escolhido.
@@ -44,23 +59,39 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
-    Started {
+    /// Também emitido quando a Fonte já esperava na Fila, com o mesmo `id`.
+    Added {
+        id: BookId,
+        source: PathBuf,
         title: String,
     },
+    Removed {
+        id: BookId,
+    },
+    Started {
+        id: BookId,
+    },
     Progress {
+        id: BookId,
         done: usize,
         total: usize,
     },
     Completed {
+        id: BookId,
         book: PathBuf,
         /// Preenchido quando o Livro é um EPUB.
         #[serde(rename = "sendToKindle")]
         send_to_kindle: Option<SendToKindle>,
     },
+    Failed {
+        id: BookId,
+        error: Error,
+    },
     Settings {
         settings: Settings,
     },
-    Failed {
+    /// A escolha vale agora, mas não ficou guardada.
+    SettingsNotSaved {
         error: Error,
     },
 }
@@ -77,61 +108,139 @@ pub enum SendToKindle {
 /// de "200 MB".
 const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
 
+/// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
+/// Livro continua pronto e quem decide é a própria página.
+fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+    (format == Format::Epub).then(|| {
+        if book
+            .metadata()
+            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
+        {
+            SendToKindle::TooLarge
+        } else {
+            SendToKindle::Accepted
+        }
+    })
+}
+
+/// Os comandos podem chegar de várias threads: a Fila aceita mudanças enquanto
+/// converte.
 pub struct Core {
     folders: Folders,
+    queue: Mutex<queue::Queue>,
+    saving: Mutex<()>,
+}
+
+/// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
+struct Run<'a>(&'a Core);
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        self.0.queue().running = false;
+    }
 }
 
 impl Core {
     pub fn new(folders: Folders) -> Self {
-        Self { folders }
+        Self {
+            folders,
+            queue: Mutex::default(),
+            saving: Mutex::default(),
+        }
     }
 
-    /// Executa um comando. Toda falha chega como [`Event::Failed`].
+    /// Executa um comando. A falha de um Livro chega como [`Event::Failed`].
     pub fn execute(&self, command: Command, mut on_event: impl FnMut(Event)) {
-        let result = match command {
-            Command::Convert { source, format } => self.convert(&source, format, &mut on_event),
-            Command::LoadSettings => Ok(Event::Settings {
+        match command {
+            Command::Add { mut sources } => {
+                sources.sort_by(|a, b| {
+                    natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
+                });
+                for source in sources {
+                    let id = self.queue().add(&source);
+                    let title = book::title(&source);
+                    on_event(Event::Added { id, source, title });
+                }
+            }
+            Command::Remove { id } => {
+                let removed = self.queue().remove(id);
+                if removed {
+                    on_event(Event::Removed { id });
+                }
+            }
+            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
+            Command::LoadSettings => on_event(Event::Settings {
                 settings: settings::load(&self.folders.data),
             }),
-            Command::SetFormat { format } => self.set_format(format),
-        };
-        on_event(result.unwrap_or_else(|error| Event::Failed { error }));
+            Command::SetFormat { format } => on_event(self.set_format(format)),
+        }
     }
 
-    fn set_format(&self, format: Format) -> Result<Event, Error> {
+    fn set_format(&self, format: Format) -> Event {
+        // Uma gravação de cada vez, para uma não desfazer a outra.
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
         settings.format = format;
-        settings::save(&self.folders.data, &settings)?;
-        Ok(Event::Settings { settings })
+        match settings::save(&self.folders.data, &settings) {
+            Ok(()) => Event::Settings { settings },
+            Err(error) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
+        let pending = {
+            let mut queue = self.queue();
+            if queue.running {
+                return;
+            }
+            queue.running = true;
+            queue.pending()
+        };
+        let _run = Run(self);
+        for id in pending {
+            let Some(source) = self.queue().start(id) else {
+                continue;
+            };
+            on_event(Event::Started { id });
+            let result = self.convert(id, &source, format, on_event);
+            self.queue().finish(id, result.is_ok());
+            on_event(match result {
+                Ok(book) => Event::Completed {
+                    id,
+                    send_to_kindle: send_to_kindle(&book, format),
+                    book,
+                },
+                Err(error) => Event::Failed { id, error },
+            });
+        }
     }
 
     fn convert(
         &self,
+        id: BookId,
         source: &Path,
         format: Format,
         on_event: &mut dyn FnMut(Event),
-    ) -> Result<Event, Error> {
-        let book = book::make(
-            &self.folders,
-            &converter::KindlingMobi,
-            source,
-            format,
-            on_event,
-        )?;
-        let send_to_kindle = match format {
-            Format::Epub => {
-                let size = book.metadata().map_err(Error::write)?.len();
-                Some(if size > SEND_TO_KINDLE_LIMIT {
-                    SendToKindle::TooLarge
-                } else {
-                    SendToKindle::Accepted
-                })
-            }
-            Format::Mobi | Format::Azw3 => None,
-        };
-        Ok(Event::Completed {
-            book,
-            send_to_kindle,
+    ) -> Result<PathBuf, Error> {
+        // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
+        catch_unwind(AssertUnwindSafe(|| {
+            book::make(
+                &self.folders,
+                &converter::KindlingMobi,
+                source,
+                format,
+                &mut |done, total| on_event(Event::Progress { id, done, total }),
+            )
+        }))
+        .unwrap_or_else(|panic| {
+            Err(Error::Converter {
+                detail: converter::panic_message(&*panic),
+            })
         })
+    }
+
+    fn queue(&self) -> MutexGuard<'_, queue::Queue> {
+        // A trava nunca cobre código que pode falhar no meio de uma mudança.
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

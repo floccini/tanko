@@ -2,7 +2,7 @@
 
 App para Windows, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
-> Em construção. Hoje o app recebe um CBZ e grava um MOBI, AZW3 ou EPUB em `Documentos\Tankō`.
+> Em construção. Hoje o app recebe um ou vários CBZ e grava um MOBI, AZW3 ou EPUB de cada em `Documentos\Tankō`.
 > O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
 
 ## Objetivo do MVP
@@ -10,6 +10,20 @@ App para Windows, feito em Rust, que converte mangás de vários formatos para o
 - **Entrada:** CBZ, ZIP, imagens e pastas de imagens
 - **Saída:** MOBI ou AZW3 (USB) e EPUB (Send to Kindle)
 - **Primeiro modelo suportado:** Kindle Paperwhite
+
+## Instalar
+
+1. Na [página de releases](https://github.com/floccini/manga-kindle/releases/latest), baixe o arquivo `Tanko_x.y.z_x64-setup.exe`.
+2. Abra o arquivo. A instalação é só para o seu usuário e não pede senha de administrador.
+
+O instalador não tem assinatura digital paga, então o Windows pode avisar que não reconhece o app:
+
+- Se o navegador segurar o download, escolha **Manter** no menu do arquivo.
+- Na tela **O Windows protegeu o computador**, clique em **Mais informações** e depois em **Executar assim mesmo**.
+
+Faça isso só com o arquivo baixado da página acima.
+
+Para atualizar, baixe a versão nova e instale por cima: as configurações continuam. Se o computador não tiver o WebView2 (o Windows 11 já vem com ele), o instalador o baixa, e para isso precisa de internet.
 
 ## Desenvolvimento
 
@@ -28,3 +42,12 @@ cargo run -p tanko-cli -- --epub manga.cbz saida  # a mesma conversão, sem tela
 | `cli/` | Linha de comando interna |
 | `src-tauri/` | Casca do app, em Tauri |
 | `ui/` | Interface em React, Tailwind e Base UI |
+
+### Lançar uma versão
+
+```sh
+git tag v0.1.0 origin/main
+git push origin v0.1.0
+```
+
+O GitHub Actions roda os testes, gera o instalador e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.

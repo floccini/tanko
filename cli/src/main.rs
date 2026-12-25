@@ -33,23 +33,35 @@ fn main() -> ExitCode {
     });
     let mut code = ExitCode::SUCCESS;
     let format = format.unwrap_or_default();
-    core.execute(Command::Convert { source, format }, |event| match event {
-        Event::Started { title } => eprintln!("Convertendo {title}"),
-        Event::Progress { done, total } => eprintln!("{done}/{total}"),
+    let mut report = |event| match event {
+        Event::Added { title, .. } => eprintln!("Convertendo {title}"),
+        Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
         Event::Completed {
             book,
             send_to_kindle,
+            ..
         } => {
             eprintln!("Pronto: {}", book.display());
             if send_to_kindle == Some(SendToKindle::TooLarge) {
                 eprintln!("Acima de 200 MB: a página do Send to Kindle vai recusar.");
             }
         }
-        Event::Settings { .. } => {}
-        Event::Failed { error } => {
+        Event::Failed { error, .. } => {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-    });
+        // A linha de comando não usa configurações.
+        Event::Started { .. }
+        | Event::Removed { .. }
+        | Event::Settings { .. }
+        | Event::SettingsNotSaved { .. } => {}
+    };
+    core.execute(
+        Command::Add {
+            sources: vec![source],
+        },
+        &mut report,
+    );
+    core.execute(Command::ConvertQueue { format }, &mut report);
     code
 }

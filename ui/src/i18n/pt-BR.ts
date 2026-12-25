@@ -180,6 +180,8 @@ export const texts = {
     web: "Internet",
     webCover: "Capa da internet",
     webCredit: "Capa da internet: MangaDex.",
+    joinedCover: "Aparece a primeira imagem de cada Capítulo. Para outra, use uma imagem sua.",
+    current: "Atual",
     own: "Sua",
     ownCover: "Sua imagem",
     image: (position: number, name: string) => `Imagem ${position}: ${name}`,

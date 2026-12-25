@@ -1,0 +1,141 @@
+# Instaladores de Windows, Linux e macOS. Não roda nos PRs: só na release
+# (chamado pelo release.yml) ou à mão, em Actions > Gerar o app > Run workflow,
+# escolhendo o branch e o sistema.
+name: Gerar o app
+
+on:
+  workflow_dispatch:
+    inputs:
+      sistema:
+        description: Para qual sistema gerar
+        type: choice
+        options: [todos, windows, linux, macos]
+        default: windows
+  workflow_call:
+    inputs:
+      versao:
+        description: Versão do instalador; vazio usa a do projeto
+        type: string
+        default: ""
+      assinar:
+        description: Assina os pacotes para a atualização automática (só na release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App no Windows
+    if: ${{ !inputs.sistema || inputs.sistema == 'todos' || inputs.sistema == 'windows' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Gerar o instalador
+        shell: pwsh
+        env:
+          VERSAO: ${{ inputs.versao }}
+          ASSINAR: ${{ inputs.assinar }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          $config = @{}
+          if ($env:VERSAO) { $config.version = $env:VERSAO }
+          if ($env:ASSINAR -eq 'true') { $config.bundle = @{ createUpdaterArtifacts = $true } }
+          $config | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/versao.json"
+          npx tauri build --config "$env:RUNNER_TEMP/versao.json"
+      - name: Testar o instalador
+        shell: pwsh
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/testar-instalador.ps1 -Versao $env:VERSAO
+      # Para testar sem release: baixe na página da execução.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-windows
+          path: target/release/bundle/nsis/Tanko_*-setup.exe*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Testar a atualização entre duas versões
+        if: ${{ !inputs.assinar }}
+        run: node .github/scripts/testar-atualizacao.mjs
+
+  app-linux:
+    name: App no Linux
+    if: ${{ !inputs.sistema || inputs.sistema == 'todos' || inputs.sistema == 'linux' }}
+    # A distribuição mais antiga disponível: o programa só roda em glibc igual ou mais nova.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - name: Instalar as dependências do Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf xvfb openbox wmctrl x11-utils
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: npm ci
+      - name: Gerar os pacotes
+        env:
+          VERSAO: ${{ inputs.versao }}
+          ASSINAR: ${{ inputs.assinar }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: ./.github/scripts/gerar-app.sh
+      - name: Testar os pacotes
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: ./.github/scripts/testar-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-linux
+          path: target/release/pacotes/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Testar a atualização entre duas versões
+        if: ${{ !inputs.assinar }}
+        run: xvfb-run -a sh -c 'openbox & sleep 2; exec node .github/scripts/testar-atualizacao.mjs'
+
+  app-macos:
+    name: App no macOS
+    if: ${{ !inputs.sistema || inputs.sistema == 'todos' || inputs.sistema == 'macos' }}
+    # Runner Apple Silicon: o app sai só para arm64.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p tanko-core
+      - run: npm ci
+      - name: Gerar o app
+        env:
+          VERSAO: ${{ inputs.versao }}
+          ASSINAR: ${{ inputs.assinar }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.assinar && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: ./.github/scripts/gerar-app.sh
+      - name: Testar o app
+        run: ./.github/scripts/testar-macos.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tanko-macos
+          path: target/release/pacotes/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Testar a atualização entre duas versões
+        if: ${{ !inputs.assinar }}
+        run: node .github/scripts/testar-atualizacao.mjs

@@ -55,6 +55,16 @@ impl Drop for WorkDir {
     }
 }
 
+/// Um Livro gravado.
+pub struct Made {
+    pub path: PathBuf,
+    /// Imagens que ficaram de fora, em ordem de leitura.
+    pub missing: Vec<String>,
+}
+
+/// Com `skip_corrupt`, o Livro sai sem as imagens que não puderam ser lidas;
+/// sem ele, qualquer uma delas impede o Livro. `None` se o usuário pulou o
+/// Livro porque o arquivo já existia.
 #[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
 pub fn make(
     folders: &Folders,
@@ -63,9 +73,10 @@ pub fn make(
     source: &Source,
     profile: &Profile,
     format: Format,
+    skip_corrupt: bool,
     on_progress: &mut dyn FnMut(usize, usize),
     ask: &mut dyn FnMut(&Path) -> Choice,
-) -> Result<Option<PathBuf>, Error> {
+) -> Result<Option<Made>, Error> {
     let mut pages = Pages::open(source)?;
     let title = source.title();
 
@@ -93,23 +104,39 @@ pub fn make(
     let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
+    // Segue até o fim para o usuário saber de todas as imagens de uma vez.
+    let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
-        if let Some(chapter) = pages.chapter(page)
-            && chapters.insert(chapter.clone())
+        match pages
+            .read(page)
+            .and_then(|(name, data)| page::render(&name, data, profile))
         {
-            chapter.hash(&mut hash);
-            epub.chapter(&chapter);
+            Ok(page::Page {
+                jpeg,
+                width,
+                height,
+            }) => {
+                // Só aqui, para o Capítulo apontar para uma Página que existe.
+                if let Some(chapter) = pages.chapter(page)
+                    && chapters.insert(chapter.clone())
+                {
+                    chapter.hash(&mut hash);
+                    epub.chapter(&chapter);
+                }
+                jpeg.hash(&mut hash);
+                epub.page(&jpeg, width, height)?;
+            }
+            Err(Error::CorruptImages { names }) => missing.extend(names),
+            Err(error) => return Err(error),
         }
-        let (name, data) = pages.read(page)?;
-        let page::Page {
-            jpeg,
-            width,
-            height,
-        } = page::render(&name, data, profile)?;
-        jpeg.hash(&mut hash);
-        epub.page(&jpeg, width, height)?;
         on_progress(page + 1, total);
+    }
+    if missing.len() == pages.len() {
+        return Err(Error::NoReadableImages { names: missing });
+    }
+    if !skip_corrupt && !missing.is_empty() {
+        return Err(Error::CorruptImages { names: missing });
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
@@ -125,5 +152,5 @@ pub fn make(
     if path.is_some() {
         on_progress(total, total);
     }
-    Ok(path)
+    Ok(path.map(|path| Made { path, missing }))
 }

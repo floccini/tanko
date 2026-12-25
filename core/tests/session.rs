@@ -30,6 +30,7 @@ fn completed(sandbox: &Sandbox, id: u64, name: &str) -> Event {
     Event::Completed {
         id,
         book: sandbox.books().join(name),
+        missing: Vec::new(),
         send_to_kindle: None,
     }
 }
@@ -373,6 +374,7 @@ fn a_finished_epub_still_offers_send_to_kindle_after_reopening() {
         Some(&Event::Completed {
             id: 1,
             book: sandbox.books().join("a.epub"),
+            missing: Vec::new(),
             send_to_kindle: Some(SendToKindle::Accepted),
         })
     );
@@ -409,4 +411,42 @@ fn a_partial_copy_in_the_chosen_folder_is_removed_too() {
     reopen(&sandbox);
 
     assert_eq!(Sandbox::files_in(&chosen), ["do usuario.tmp"]);
+}
+
+#[test]
+fn corrupt_images_and_missing_pages_are_remembered() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("a.cbz", &[("1.jpg", jpeg(10)), ("2.jpg", b"lixo".to_vec())]);
+    let core = sandbox.core();
+    add(&core, &[&source]);
+    convert_queue(&core);
+
+    let (core, events) = reopen(&sandbox);
+    let names = vec!["2.jpg".to_string()];
+    assert_eq!(
+        events.last(),
+        Some(&Event::Failed {
+            id: 1,
+            error: Error::CorruptImages {
+                names: names.clone()
+            }
+        })
+    );
+
+    run(
+        &core,
+        Command::ConvertAnyway {
+            id: 1,
+            format: Format::Mobi,
+        },
+    );
+    assert_eq!(
+        reopen(&sandbox).1.last(),
+        Some(&Event::Completed {
+            id: 1,
+            book: sandbox.books().join("a.mobi"),
+            missing: names,
+            send_to_kindle: None,
+        })
+    );
 }

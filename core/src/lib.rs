@@ -72,6 +72,9 @@ pub enum Command {
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
     ConvertQueue { format: Format },
+    /// Converte um Livro da Fila sem as imagens corrompidas, no Formato
+    /// pedido. Havendo uma conversão em andamento, ele entra no fim dela.
+    ConvertAnyway { id: BookId, format: Format },
     /// Pede as configurações; a resposta é [`Event::Settings`].
     LoadSettings,
     /// Lembra o Formato escolhido.
@@ -112,6 +115,10 @@ pub enum Event {
         source: PathBuf,
         title: String,
     },
+    /// O Livro voltou a esperar a vez, a pedido de [`Command::ConvertAnyway`].
+    Waiting {
+        id: BookId,
+    },
     Started {
         id: BookId,
     },
@@ -123,6 +130,8 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Imagens que ficaram de fora: o Livro tem Páginas faltando.
+        missing: Vec<String>,
         /// Preenchido quando o Livro é um EPUB.
         #[serde(rename = "sendToKindle")]
         send_to_kindle: Option<SendToKindle>,
@@ -212,12 +221,16 @@ pub struct Core {
     saving: Mutex<()>,
 }
 
-/// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
+/// Libera a Fila se a conversão for interrompida por um pânico.
 struct Run<'a>(&'a Core);
 
 impl Drop for Run<'_> {
     fn drop(&mut self) {
-        self.0.queue().running = false;
+        // No fim normal, `Queue::next` já a liberou, e outra conversão pode
+        // ter começado desde então.
+        if std::thread::panicking() {
+            self.0.queue().abort();
+        }
     }
 }
 
@@ -282,7 +295,23 @@ impl Core {
                 }
                 report(saved, &mut on_event);
             }
-            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
+            Command::ConvertQueue { format } => {
+                let ours = self.queue().run_pending(format);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
+            Command::ConvertAnyway { id, format } => {
+                if !self.queue().is_pending(id) {
+                    return;
+                }
+                // Antes de entrar na conversão, para não chegar depois do início.
+                on_event(Event::Waiting { id });
+                let ours = self.queue().run_anyway(id, format);
+                if ours {
+                    self.run(&mut on_event);
+                }
+            }
             Command::LoadSettings => on_event(self.settings(settings::load(&self.folders.data))),
             Command::SetFormat { format } => on_event(self.set_format(format)),
             Command::SetDestination { folder } => match self.set_destination(folder) {
@@ -313,7 +342,7 @@ impl Core {
         let entries = {
             let queue = self.queue();
             // Durante uma conversão, o que está no disco não é sobra.
-            if !queue.running {
+            if !queue.is_running() {
                 // A pasta escolhida também pode ter ficado com uma sobra.
                 book::remove_leftovers(
                     &self.folders.work,
@@ -342,6 +371,7 @@ impl Core {
                 on_event(Event::Completed {
                     id,
                     book,
+                    missing: entry.missing,
                     send_to_kindle: entry.send_to_kindle,
                 });
             } else if let Some(error) = error {
@@ -369,50 +399,39 @@ impl Core {
         }
     }
 
-    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
-        let pending = {
-            let mut queue = self.queue();
-            if queue.running {
-                return;
-            }
-            queue.running = true;
-            queue.pending()
-        };
+    /// Converte os Livros da conversão aberta na Fila, até acabarem.
+    fn run(&self, on_event: &mut dyn FnMut(Event)) {
         let _run = Run(self);
         // Um só Perfil para a Fila inteira.
         let profile = self.selected_profile();
         // Lida uma vez: mudar a pasta no meio não divide a conversão.
         let destination = self.destination();
         let mut for_all = None;
-        for id in pending {
-            let Some(entry) = self.queue().start(id) else {
-                continue;
+        loop {
+            let Some(next) = self.queue().next() else {
+                break;
             };
+            let id = next.id;
             on_event(Event::Started { id });
             let result = self
-                .convert(
-                    id,
-                    &entry.source,
-                    profile,
-                    format,
-                    &destination,
-                    &mut for_all,
-                    on_event,
-                )
-                .map(|book| {
-                    book.map(|book| queue::Done {
-                        send_to_kindle: send_to_kindle(&book, format),
-                        book,
+                .convert(&next, profile, &destination, &mut for_all, on_event)
+                .map(|made| {
+                    made.map(|book::Made { path, missing }| queue::Done {
+                        send_to_kindle: send_to_kindle(&path, next.format),
+                        book: path,
+                        missing,
                     })
                 });
             let ((), saved) = self.change(|queue| queue.finish(id, &result));
             on_event(match result {
                 Ok(Some(queue::Done {
                     book,
+                    missing,
                     send_to_kindle,
                 })) => Event::Completed {
                     id,
                     book,
+                    missing,
                     send_to_kindle,
                 },
                 Ok(None) => Event::Skipped { id },
@@ -425,14 +444,13 @@ impl Core {
     #[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
     fn convert(
         &self,
-        id: BookId,
-        source: &Source,
+        next: &queue::Next,
         profile: &Profile,
-        format: Format,
         destination: &Destination,
         for_all: &mut Option<Choice>,
         on_event: &mut dyn FnMut(Event),
-    ) -> Result<Option<PathBuf>, Error> {
+    ) -> Result<Option<book::Made>, Error> {
+        let id = next.id;
         // O progresso e a pergunta usam o mesmo destino dos eventos.
         let on_event = std::cell::RefCell::new(on_event);
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
@@ -441,9 +459,10 @@ impl Core {
                 &self.folders,
                 &converter::KindlingMobi,
                 destination,
-                source,
+                &next.source,
                 profile,
-                format,
+                next.format,
+                next.skip_corrupt,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
                     for_all.unwrap_or_else(|| {

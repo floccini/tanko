@@ -28,13 +28,16 @@ const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
-  const [converting, setConverting] = useState(false);
+  // Pedidos de conversão sem resposta: "Converter mesmo assim" pode entrar no
+  // meio de outra.
+  const [runs, setRuns] = useState(0);
+  const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
   const [summary, setSummary] = useState({ done: 0, failed: 0, skipped: 0 });
   const [dragging, setDragging] = useState(false);
   // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
-  const busy = useRef(false);
+  const running = useRef(0);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
   // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
   const [saving, setSaving] = useState(false);
@@ -103,7 +106,7 @@ export function App() {
 
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
-      if (!busy.current) return;
+      if (running.current === 0) return;
       const close = await ask(texts.closeQuestion, {
         title: texts.closeTitle,
         kind: "warning",
@@ -178,20 +181,21 @@ export function App() {
     void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
   }
 
-  async function start() {
-    if (!format) return;
-    const run = { done: 0, failed: 0, skipped: 0 };
-    busy.current = true;
-    setConverting(true);
-    setSummary(run);
-    await send({ type: "convertQueue", format }, (event) => {
-      if (event.type === "completed") run.done += 1;
-      if (event.type === "failed") run.failed += 1;
-      if (event.type === "skipped") run.skipped += 1;
+  async function convert(command: CoreCommand) {
+    // "Converter mesmo assim" pode entrar no meio de outra conversão: o resumo
+    // só recomeça quando não há nenhuma.
+    if (running.current === 0) setSummary({ done: 0, failed: 0, skipped: 0 });
+    running.current += 1;
+    setRuns((n) => n + 1);
+    await send(command, (event) => {
+      const step = { completed: "done", failed: "failed", skipped: "skipped" } as const;
+      if (event.type === "completed" || event.type === "failed" || event.type === "skipped") {
+        const key = step[event.type];
+        setSummary((s) => ({ ...s, [key]: s[key] + 1 }));
+      }
     });
-    busy.current = false;
-    setConverting(false);
-    setSummary({ ...run });
+    running.current -= 1;
+    setRuns((n) => n - 1);
   }
 
   async function locate({ id, title }: QueuedBook, directory: boolean) {
@@ -209,6 +213,9 @@ export function App() {
       key={book.id}
       book={book}
       onRemove={() => void send({ type: "remove", id: book.id })}
+      onConvertAnyway={() =>
+        format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
+      }
       onLocate={(folder) => void locate(book, folder)}
       onShow={() => {
         if (book.state.step !== "done") return;
@@ -341,7 +348,7 @@ export function App() {
           <Button
             className={`${primary} ml-auto`}
             disabled={!format || pending.length === 0 || converting || saving}
-            onClick={start}
+            onClick={() => format && void convert({ type: "convertQueue", format })}
           >
             {converting ? texts.converting : texts.convert}
           </Button>

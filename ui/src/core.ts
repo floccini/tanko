@@ -4,7 +4,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type CoreError =
   | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string }
+  | { kind: "unsupportedImage" | "unknownProfile"; name: string }
+  | { kind: "corruptImages" | "noReadableImages"; names: string[] }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
 
 export type Profile = {
@@ -25,6 +26,7 @@ export type CoreCommand =
   | { type: "add"; sources: string[] }
   | { type: "remove"; id: number }
   | { type: "locate"; id: number; sources: string[] }
+  | { type: "convertAnyway"; id: number; format: Format }
   | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
@@ -38,9 +40,15 @@ export type Choice = "replace" | "skip" | "keepBoth";
 /** Os eventos de um Livro na Fila. */
 export type BookEvent =
   | { type: "added" | "located"; id: number; source: string; title: string }
-  | { type: "removed" | "started"; id: number }
+  | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
-  | { type: "completed"; id: number; book: string; sendToKindle: SendToKindle }
+  | {
+      type: "completed";
+      id: number;
+      book: string;
+      sendToKindle: SendToKindle;
+      missing: string[];
+    }
   | { type: "failed"; id: number; error: CoreError }
   | { type: "skipped"; id: number };
 

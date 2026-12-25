@@ -1,10 +1,10 @@
 //! A Fila e os Concluídos, na ordem em que os Livros entraram.
 
-use std::path::PathBuf;
+use std::{collections::VecDeque, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BookId, Error, SendToKindle, source::Source};
+use crate::{BookId, Error, Format, SendToKindle, source::Source};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -15,6 +15,9 @@ pub struct Entry {
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
+    /// Imagens que ficaram de fora do Livro pronto.
+    #[serde(default)]
+    pub missing: Vec<String>,
     /// O que o Send to Kindle faz com o Livro pronto, se ele é um EPUB.
     #[serde(default)]
     pub send_to_kindle: Option<SendToKindle>,
@@ -29,8 +32,25 @@ pub struct Queue {
     last_id: BookId,
     /// O Livro sendo convertido agora.
     current: Option<BookId>,
-    /// Há uma conversão da Fila em andamento.
-    pub running: bool,
+    /// A conversão em andamento: os Livros que ainda faltam.
+    run: Option<VecDeque<Job>>,
+}
+
+/// Como um Livro foi pedido na conversão em andamento.
+#[derive(Clone, Copy)]
+struct Job {
+    id: BookId,
+    format: Format,
+    /// Sai mesmo com imagens corrompidas.
+    skip_corrupt: bool,
+}
+
+/// O próximo Livro a converter.
+pub struct Next {
+    pub id: BookId,
+    pub source: Source,
+    pub format: Format,
+    pub skip_corrupt: bool,
 }
 
 impl Queue {
@@ -67,6 +87,7 @@ impl Queue {
             source: source.clone(),
             title: source.title(),
             book: None,
+            missing: Vec::new(),
             send_to_kindle: None,
             error: None,
         };
@@ -113,21 +134,75 @@ impl Queue {
         Some(Located::Moved(entry.clone()))
     }
 
-    /// Os Livros que ainda não ficaram prontos, inclusive os que falharam.
-    pub fn pending(&self) -> Vec<BookId> {
-        self.entries
-            .iter()
-            .filter(|e| e.book.is_none())
-            .map(|e| e.id)
-            .collect()
+    /// Se o Livro espera na Fila, inclusive depois de falhar.
+    pub fn is_pending(&self, id: BookId) -> bool {
+        self.current != Some(id) && self.entries.iter().any(|e| e.id == id && e.book.is_none())
     }
 
-    /// Começa um Livro; `None` se ele saiu da Fila.
-    pub fn start(&mut self, id: BookId) -> Option<Entry> {
-        let entry = self.entries.iter_mut().find(|e| e.id == id)?;
-        entry.error = None;
-        self.current = Some(id);
-        Some(entry.clone())
+    /// Abre uma conversão com tudo o que ainda não ficou pronto. `false` se já
+    /// há uma em andamento.
+    pub fn run_pending(&mut self, format: Format) -> bool {
+        if self.run.is_some() {
+            return false;
+        }
+        let pending = self.entries.iter().filter(|e| e.book.is_none());
+        self.run = Some(
+            pending
+                .map(|e| Job {
+                    id: e.id,
+                    format,
+                    skip_corrupt: false,
+                })
+                .collect(),
+        );
+        true
+    }
+
+    /// Põe o Livro na conversão, para sair mesmo com imagens corrompidas.
+    /// `true` se não havia conversão e quem chamou deve fazê-la.
+    pub fn run_anyway(&mut self, id: BookId, format: Format) -> bool {
+        let job = Job {
+            id,
+            format,
+            skip_corrupt: true,
+        };
+        let Some(run) = &mut self.run else {
+            self.run = Some([job].into());
+            return true;
+        };
+        match run.iter_mut().find(|other| other.id == id) {
+            Some(other) => *other = job,
+            None => run.push_back(job),
+        }
+        false
+    }
+
+    /// Começa o próximo Livro, pulando os que saíram da Fila. Sem mais nenhum,
+    /// encerra a conversão.
+    pub fn next(&mut self) -> Option<Next> {
+        while let Some(job) = self.run.as_mut().and_then(VecDeque::pop_front) {
+            let waiting = self
+                .entries
+                .iter_mut()
+                .find(|e| e.id == job.id && e.book.is_none());
+            if let Some(entry) = waiting {
+                entry.error = None;
+                let source = entry.source.clone();
+                self.current = Some(job.id);
+                return Some(Next {
+                    id: job.id,
+                    source,
+                    format: job.format,
+                    skip_corrupt: job.skip_corrupt,
+                });
+            }
+        }
+        self.run = None;
+        None
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.run.is_some()
     }
 
     pub fn finish(&mut self, id: BookId, result: &Result<Option<Done>, Error>) {
@@ -136,15 +211,23 @@ impl Queue {
             // Pulado não fica pronto nem falha: continua esperando.
             let done = result.as_ref().ok().and_then(Option::as_ref);
             entry.book = done.map(|done| done.book.clone());
+            entry.missing = done.map_or_else(Vec::new, |done| done.missing.clone());
             entry.send_to_kindle = done.and_then(|done| done.send_to_kindle);
             entry.error = result.as_ref().err().cloned();
         }
+    }
+
+    /// Abandona a conversão no meio.
+    pub fn abort(&mut self) {
+        self.current = None;
+        self.run = None;
     }
 }
 
 /// O que fica de um Livro convertido.
 pub struct Done {
     pub book: PathBuf,
+    pub missing: Vec<String>,
     pub send_to_kindle: Option<SendToKindle>,
 }
 

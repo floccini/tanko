@@ -11,6 +11,10 @@ on:
         type: choice
         options: [todos, windows, linux, macos]
         default: windows
+      versao:
+        description: Versão do instalador de teste; vazio usa a do projeto
+        type: string
+        default: ""
   workflow_call:
     inputs:
       versao:

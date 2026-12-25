@@ -19,6 +19,14 @@ export const texts = {
     epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
   },
   advanced: "Avançado",
+  failure: {
+    window: "A tela do Tankō teve um erro",
+    windowHint: "A Fila e as escolhas guardadas continuam salvas. Recarregue para continuar.",
+    reload: "Recarregar a tela",
+    advanced: "Não consegui abrir o Avançado.",
+    edit: "Não consegui abrir os dados deste Livro.",
+    retry: "Tentar de novo",
+  },
   readingDirection: "Sentido de leitura",
   readingDirections: {
     rtl: { name: "Da direita para a esquerda", help: "Mangá." },

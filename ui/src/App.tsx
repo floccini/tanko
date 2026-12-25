@@ -22,7 +22,9 @@ import {
 } from "./core";
 import { DoneBooks } from "./DoneBooks";
 import { EditPanel } from "./EditPanel";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { errorText } from "./errors";
+import { PanelFailure } from "./Failure";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
@@ -424,23 +426,29 @@ export function App() {
             <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
           )}
           {choices && (
-            <AdvancedOptions
-              choices={choices}
-              keepsImages={profiles?.selected === "original"}
-              disabled={converting}
-              onDirection={(direction) =>
-                void changeChoices(
-                  { type: "setReadingDirection", direction },
-                  { readingDirection: direction },
-                )
-              }
-              onAdjustments={(adjustments: Adjustments) =>
-                void changeChoices({ type: "setAdjustments", adjustments }, { adjustments })
-              }
-              onDoublePages={(doublePages) =>
-                void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
-              }
-            />
+            <ErrorBoundary
+              fallback={(_, reset) => (
+                <PanelFailure text={texts.failure.advanced} onRetry={reset} />
+              )}
+            >
+              <AdvancedOptions
+                choices={choices}
+                keepsImages={profiles?.selected === "original"}
+                disabled={converting}
+                onDirection={(direction) =>
+                  void changeChoices(
+                    { type: "setReadingDirection", direction },
+                    { readingDirection: direction },
+                  )
+                }
+                onAdjustments={(adjustments: Adjustments) =>
+                  void changeChoices({ type: "setAdjustments", adjustments }, { adjustments })
+                }
+                onDoublePages={(doublePages) =>
+                  void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
+                }
+              />
+            </ErrorBoundary>
           )}
           <Button
             className={`${primary} ml-auto`}
@@ -453,13 +461,19 @@ export function App() {
         <UpdateNotice />
       </footer>
       {edited && (
-        <EditPanel
+        <ErrorBoundary
           key={edited.id}
-          book={edited}
-          version={choices?.readingDirection ?? ""}
-          onSave={(details, order, cover) => void save(edited.id, details, order, cover)}
-          onClose={() => setEditing(null)}
-        />
+          fallback={() => (
+            <PanelFailure text={texts.failure.edit} onRetry={() => setEditing(null)} />
+          )}
+        >
+          <EditPanel
+            book={edited}
+            version={choices?.readingDirection ?? ""}
+            onSave={(details, order, cover) => void save(edited.id, details, order, cover)}
+            onClose={() => setEditing(null)}
+          />
+        </ErrorBoundary>
       )}
       {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>

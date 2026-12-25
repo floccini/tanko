@@ -1,6 +1,8 @@
 import { Button } from "@base-ui/react/button";
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Progress } from "@base-ui/react/progress";
 import {
+  Check,
   CircleAlert,
   CircleCheck,
   CircleSlash,
@@ -76,6 +78,10 @@ type Props = {
   book: QueuedBook;
   /** Muda quando a Capa precisa ser pedida de novo. */
   version: string;
+  /** Ausente quando o Livro não pode entrar em uma Junção. */
+  selected?: boolean;
+  onSelect: (selected: boolean) => void;
+  onUnjoin: () => void;
   onEdit: () => void;
   onRemove: () => void;
   onLocate: (folder: boolean) => void;
@@ -83,11 +89,23 @@ type Props = {
   onConvertAnyway: () => void;
 };
 
-export function BookRow({ book, version, onEdit, onRemove, onLocate, onShow, onConvertAnyway }: Props) {
+export function BookRow({
+  book,
+  version,
+  selected,
+  onSelect,
+  onUnjoin,
+  onEdit,
+  onRemove,
+  onLocate,
+  onShow,
+  onConvertAnyway,
+}: Props) {
   const { state } = book;
   const incomplete = state.step === "done" && state.missing.length > 0;
   const missing = state.step === "failed" && state.error.kind === "sourceNotFound";
   const removeLabel = state.step === "done" ? texts.clear(book.name) : texts.remove(book.name);
+  const joined = book.parts.length > 0;
   const editable = state.step !== "done" && state.step !== "converting" && !missing;
   const series = [book.series, book.volume !== null && texts.volume(book.volume)]
     .filter(Boolean)
@@ -95,11 +113,23 @@ export function BookRow({ book, version, onEdit, onRemove, onLocate, onShow, onC
 
   return (
     <li className="flex gap-3 rounded-lg border border-line bg-raised p-3">
+      {selected !== undefined && (
+        <Checkbox.Root
+          aria-label={texts.join.select(book.name)}
+          checked={selected}
+          onCheckedChange={onSelect}
+          className="mt-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded border border-muted data-[checked]:border-accent data-[checked]:bg-accent data-[checked]:text-on-accent"
+        >
+          <Checkbox.Indicator>
+            <Check aria-hidden className="size-4" />
+          </Checkbox.Indicator>
+        </Checkbox.Root>
+      )}
       <Cover
         key={book.source}
         id={book.id}
         image={null}
-        version={`${book.cover} ${version}`}
+        version={`${book.cover} ${book.parts.map((part) => part.id).join()} ${version}`}
         className="h-16 w-12"
       />
       <div className="min-w-0 flex-1">
@@ -107,6 +137,7 @@ export function BookRow({ book, version, onEdit, onRemove, onLocate, onShow, onC
           {book.name}
         </p>
         {series && <p className="text-sm break-all text-muted">{series}</p>}
+        {joined && <p className="text-sm text-muted">{texts.join.label(book.parts.length)}</p>}
         <p className="flex items-center gap-1.5 text-sm text-muted">
           {incomplete ? (
             <TriangleAlert aria-hidden className="size-4 shrink-0 text-danger" />
@@ -142,7 +173,12 @@ export function BookRow({ book, version, onEdit, onRemove, onLocate, onShow, onC
         {state.step === "done" && state.sendToKindle && (
           <SendToKindleButton verdict={state.sendToKindle} />
         )}
-        {missing && (
+        {joined && state.step !== "done" && state.step !== "converting" && (
+          <Button className={`${action} mt-2`} onClick={onUnjoin}>
+            {texts.join.undo}
+          </Button>
+        )}
+        {missing && !joined && (
           <>
             <p className="text-sm break-all text-muted select-text">{book.source}</p>
             <div className="mt-2 flex flex-wrap gap-2">

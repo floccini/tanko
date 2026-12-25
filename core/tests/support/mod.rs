@@ -21,6 +21,7 @@ pub fn info(title: &str) -> Info {
         },
         name: title.into(),
         cover: None,
+        parts: Vec::new(),
     }
 }
 

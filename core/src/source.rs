@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zip::{ZipArchive, result::ZipError};
 
-use crate::{Error, natural};
+use crate::{BookId, Details, Error, natural};
 
 /// Teto por imagem descompactada, contra arquivos feitos para esgotar a memória.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
@@ -23,6 +23,23 @@ pub enum Source {
     Path(PathBuf),
     /// Imagens soltas juntas em um mesmo gesto.
     Images(Vec<PathBuf>),
+    /// Uma Junção: várias Fontes, na ordem de leitura, cada uma um Capítulo.
+    /// Nunca contém outra Junção.
+    Joined(Vec<Part>),
+}
+
+/// Uma Fonte reunida, com o que o Livro dela era antes: é o que permite
+/// desfazer a Junção.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub id: BookId,
+    pub source: Source,
+    #[serde(flatten)]
+    pub details: Details,
+    #[serde(default)]
+    pub edited: bool,
+    #[serde(default)]
+    pub cover: Option<String>,
 }
 
 impl Source {
@@ -62,6 +79,8 @@ impl Source {
             Source::Path(path) => path,
             // `group` nunca forma uma Fonte sem imagens.
             Source::Images(paths) => &paths[0],
+            // Uma Junção tem ao menos duas Fontes.
+            Source::Joined(parts) => parts[0].source.path(),
         }
     }
 
@@ -70,11 +89,20 @@ impl Source {
         match self {
             Source::Path(path) => path.exists(),
             Source::Images(paths) => paths.iter().all(|path| path.exists()),
+            Source::Joined(parts) => parts.iter().all(|part| part.source.exists()),
+        }
+    }
+
+    /// Se a Fonte é `other` ou a reúne.
+    pub fn includes(&self, other: &Source) -> bool {
+        match self {
+            Source::Joined(parts) => parts.iter().any(|part| part.source == *other),
+            _ => self == other,
         }
     }
 
     /// O título do Livro, tirado do nome da Fonte. Várias imagens soltas levam
-    /// o nome da pasta onde estão.
+    /// o nome da pasta onde estão, e uma Junção, o que as Fontes têm em comum.
     pub fn title(&self) -> String {
         let name = |name: Option<&std::ffi::OsStr>| name.map(|n| n.to_string_lossy().into_owned());
         let title = match self {
@@ -87,6 +115,7 @@ impl Source {
                 };
                 parent.or_else(|| name(paths.first().and_then(|p| p.file_stem())))
             }
+            Source::Joined(parts) => Some(Details::joined(parts).title),
         };
         title.unwrap_or_else(|| "Livro".into())
     }
@@ -151,7 +180,104 @@ struct Image {
 const MAX_INFO_BYTES: u64 = 1024 * 1024;
 
 /// As imagens de uma Fonte, em ordem de leitura.
-pub struct Pages {
+pub struct Pages(Vec<Section>);
+
+/// Um trecho das Páginas: a Fonte inteira ou uma das reunidas em uma Junção.
+struct Section {
+    /// Só em uma Junção: o Livro que a Fonte era e o nome dele.
+    part: Option<(BookId, String)>,
+    pages: Listing,
+}
+
+impl Pages {
+    pub fn open(source: &Source) -> Result<Self, Error> {
+        let Source::Joined(parts) = source else {
+            let pages = Listing::open(source)?;
+            return Ok(Self(vec![Section { part: None, pages }]));
+        };
+        let sections = parts.iter().map(|part| {
+            Ok(Section {
+                part: Some((part.id, part.details.name())),
+                pages: Listing::open(&part.source)?,
+            })
+        });
+        Ok(Self(sections.collect::<Result<_, Error>>()?))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.iter().map(|section| section.pages.len()).sum()
+    }
+
+    /// O trecho da posição `page` e a posição dentro dele.
+    fn find(&self, mut page: usize) -> (usize, usize) {
+        let mut section = 0;
+        while page >= self.0[section].pages.len() {
+            page -= self.0[section].pages.len();
+            section += 1;
+        }
+        (section, page)
+    }
+
+    /// O Capítulo da imagem na posição `page`: o número do trecho, que separa
+    /// Fontes de mesmo nome, e o nome no índice. Em uma Junção, cada Fonte é um
+    /// Capítulo, e as subpastas dela são Capítulos com o nome dela na frente.
+    pub fn chapter(&self, page: usize) -> Option<(usize, String)> {
+        let (section, page) = self.find(page);
+        let Section { part, pages } = &self.0[section];
+        let label = match (part, pages.chapter(page)) {
+            (None, folder) => folder?,
+            (Some((_, name)), None) => name.clone(),
+            (Some((_, name)), Some(folder)) => format!("{name} / {folder}"),
+        };
+        Some((section, label))
+    }
+
+    /// O que identifica a imagem na posição `page` dentro da Fonte e o nome
+    /// dela. Em uma Junção, a identificação não muda com a ordem.
+    pub fn key(&self, page: usize) -> (String, String) {
+        let (section, page) = self.find(page);
+        let Section { part, pages } = &self.0[section];
+        let (key, name) = pages.key(page);
+        match part {
+            Some((id, part)) => (part_key(*id, &key), format!("{part}/{name}")),
+            None => (key, name.to_string()),
+        }
+    }
+
+    pub fn comic_info(&mut self) -> Option<Vec<u8>> {
+        match self.0.as_mut_slice() {
+            [Section { part: None, pages }] => pages.comic_info(),
+            _ => None,
+        }
+    }
+
+    /// Nome e bytes da imagem na posição `page` da ordem de leitura. Em uma
+    /// Junção, o nome diz de qual Fonte ela é.
+    pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
+        let (section, page) = self.find(page);
+        let Section { part, pages } = &mut self.0[section];
+        let part = part.as_ref();
+        let named = |name: String| match part {
+            Some((_, part)) => format!("{part}/{name}"),
+            None => name,
+        };
+        match pages.read(page) {
+            Ok((name, data)) => Ok((named(name), data)),
+            Err(Error::CorruptImages { names }) => Err(Error::CorruptImages {
+                names: names.into_iter().map(named).collect(),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// A chave de uma imagem da Fonte reunida que era o Livro `id`.
+pub fn part_key(id: BookId, key: &str) -> String {
+    format!("{id}/{key}")
+}
+
+/// As imagens de uma Fonte que não é uma Junção.
+struct Listing {
     zip: Option<ZipArchive<BufReader<File>>>,
     images: Vec<Image>,
     /// Quantas pastas do começo do caminho são comuns a todas as imagens.
@@ -162,9 +288,11 @@ pub struct Pages {
     loose: bool,
 }
 
-impl Pages {
-    pub fn open(source: &Source) -> Result<Self, Error> {
+impl Listing {
+    fn open(source: &Source) -> Result<Self, Error> {
         match source {
+            // `Pages::open` abre cada Fonte reunida em separado.
+            Source::Joined(_) => Err(Error::UnsupportedSource),
             Source::Images(paths) => Self::files(paths),
             Source::Path(path) => {
                 if !path.exists() {
@@ -279,12 +407,12 @@ impl Pages {
         Self::new(Some(zip), images, infos)
     }
 
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.images.len()
     }
 
     /// O Capítulo da imagem na posição `page`: as pastas onde ela está.
-    pub fn chapter(&self, page: usize) -> Option<String> {
+    fn chapter(&self, page: usize) -> Option<String> {
         let parts: Vec<&str> = self.images[page].name.split('/').collect();
         let folders = &parts[self.wrapper..parts.len() - 1];
         (!folders.is_empty()).then(|| folders.join(" / "))
@@ -292,7 +420,7 @@ impl Pages {
 
     /// O que identifica a imagem na posição `page` dentro da Fonte e o nome
     /// dela. Imagens soltas podem repetir o nome, então valem pelo caminho.
-    pub fn key(&self, page: usize) -> (String, &str) {
+    fn key(&self, page: usize) -> (String, &str) {
         let image = &self.images[page];
         let key = match (&self.zip, &image.origin) {
             (None, Origin::File(path)) if self.loose => path.to_string_lossy().into_owned(),
@@ -303,7 +431,7 @@ impl Pages {
 
     /// O `ComicInfo.xml` do Livro: o que está na raiz ou em uma pasta que
     /// embrulha todas as imagens. O de um Capítulo não vale para o Livro.
-    pub fn comic_info(&mut self) -> Option<Vec<u8>> {
+    fn comic_info(&mut self) -> Option<Vec<u8>> {
         let folder = |name: &str| name.rfind('/').map_or(0, |slash| slash + 1);
         let info = self
             .infos
@@ -333,7 +461,7 @@ impl Pages {
     }
 
     /// Nome e bytes da imagem na posição `page` da ordem de leitura.
-    pub fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
+    fn read(&mut self, page: usize) -> Result<(String, Vec<u8>), Error> {
         let Image { name, origin } = &self.images[page];
         let name = name.clone();
         let corrupt = || Error::corrupt(&name);

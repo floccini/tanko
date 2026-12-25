@@ -30,6 +30,17 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
       const { type: _, ...info } = event;
       return books.map((book) => (book.id === info.id ? { ...book, ...info } : book));
     }
+    case "joined": {
+      const { type: _, replaces, ...joined } = event;
+      // A Junção fica no lugar do primeiro Livro reunido.
+      const at = books.findIndex((book) => replaces.includes(book.id));
+      const rest = books.filter((book) => !replaces.includes(book.id));
+      return rest.toSpliced(at, 0, { ...joined, state: { step: "waiting" } });
+    }
+    case "unjoined": {
+      const back = event.books.map((book) => ({ ...book, state: { step: "waiting" } as const }));
+      return books.flatMap((book) => (book.id === event.id ? back : [book]));
+    }
     case "removed":
       return books.filter((book) => book.id !== event.id);
     case "waiting":

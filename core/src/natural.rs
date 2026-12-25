@@ -11,13 +11,14 @@ pub fn compare_paths(a: &str, b: &str) -> Ordering {
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Chunk {
+pub enum Chunk {
     /// Tamanho e dígitos, sem zeros à esquerda: compara pelo valor sem estourar.
     Number(usize, String),
     Text(String),
 }
 
-fn key(part: &str) -> Vec<Chunk> {
+/// Ordena um nome, sem separar em pastas.
+pub fn key(part: &str) -> Vec<Chunk> {
     let mut chunks = Vec::new();
     let mut rest = part;
     while let Some(first) = rest.chars().next() {

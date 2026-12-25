@@ -4,7 +4,10 @@ use std::{collections::VecDeque, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BookId, Details, Error, Format, Info, SendToKindle, source::Source};
+use crate::{
+    BookId, Details, Error, Format, Info, SendToKindle, natural,
+    source::{self, Source},
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -39,6 +42,58 @@ impl Entry {
             name: self.details.name(),
             details: self.details.clone(),
             cover: self.cover.clone(),
+            parts: match &self.source {
+                Source::Joined(parts) => parts
+                    .iter()
+                    .map(|part| crate::Part {
+                        id: part.id,
+                        name: part.details.name(),
+                        source: part.source.path().to_path_buf(),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+        }
+    }
+
+    /// Põe as Fontes de uma Junção na ordem pedida. Uma lista que não traz
+    /// todas, uma vez cada, não vale.
+    pub fn reorder(&mut self, order: &[BookId]) {
+        let Source::Joined(parts) = &mut self.source else {
+            return;
+        };
+        let complete =
+            order.len() == parts.len() && parts.iter().all(|part| order.contains(&part.id));
+        if complete {
+            parts.sort_by_key(|part| order.iter().position(|&id| id == part.id));
+        }
+    }
+
+    /// As Fontes que este Livro leva para uma Junção.
+    fn parts(&self) -> Vec<source::Part> {
+        match &self.source {
+            Source::Joined(parts) => parts.clone(),
+            source => vec![source::Part {
+                id: self.id,
+                source: source.clone(),
+                details: self.details.clone(),
+                edited: self.edited,
+                cover: self.cover.clone(),
+            }],
+        }
+    }
+
+    fn waiting(id: BookId, source: Source, details: Details) -> Self {
+        Self {
+            id,
+            source,
+            details,
+            edited: false,
+            cover: None,
+            book: None,
+            missing: Vec::new(),
+            send_to_kindle: None,
+            error: None,
         }
     }
 }
@@ -89,7 +144,7 @@ impl Queue {
     fn waiting(&self, source: &Source) -> Option<BookId> {
         self.entries
             .iter()
-            .find(|e| e.book.is_none() && e.source == *source)
+            .find(|e| e.book.is_none() && e.source.includes(source))
             .map(|e| e.id)
     }
 
@@ -101,17 +156,7 @@ impl Queue {
             return entry.clone();
         }
         self.last_id += 1;
-        let entry = Entry {
-            id: self.last_id,
-            source: source.clone(),
-            details,
-            edited: false,
-            cover: None,
-            book: None,
-            missing: Vec::new(),
-            send_to_kindle: None,
-            error: None,
-        };
+        let entry = Entry::waiting(self.last_id, source.clone(), details);
         self.entries.push(entry.clone());
         entry
     }
@@ -137,7 +182,9 @@ impl Queue {
     /// Troca a Fonte de um Livro que espera. Se ela já é de outro Livro da Fila,
     /// este sai, para não haver dois.
     pub fn locate(&mut self, id: BookId, source: &Source, details: Details) -> Option<Located> {
-        if self.current == Some(id) {
+        // Uma Junção com uma Fonte sumida é desfeita antes de localizá-la.
+        let joined = matches!(self.get(id)?.source, Source::Joined(_));
+        if self.current == Some(id) || joined {
             return None;
         }
         let other = self.waiting(source).is_some_and(|other| other != id);
@@ -155,6 +202,63 @@ impl Queue {
         }
         entry.error = None;
         Some(Located::Moved(Box::new(entry.clone())))
+    }
+
+    /// Reúne os Livros pedidos que esperam na Fila e devolve a Junção e quem
+    /// ela substituiu. Com menos de dois, nada muda.
+    pub fn join(&mut self, ids: &[BookId]) -> Option<(Entry, Vec<BookId>)> {
+        let joins =
+            |e: &Entry| ids.contains(&e.id) && e.book.is_none() && self.current != Some(e.id);
+        let at = self.entries.iter().position(joins)?;
+        let mut chosen: Vec<&Entry> = self.entries.iter().filter(|e| joins(e)).collect();
+        if chosen.len() < 2 {
+            return None;
+        }
+        // Ordem natural dos nomes dos arquivos. Uma Junção entra inteira, para
+        // não perder a ordem que o usuário deu.
+        chosen.sort_by_cached_key(|e| natural::key(&e.parts()[0].source.title()));
+        // A Capa escolhida do primeiro Livro continua sendo a Capa.
+        let first = chosen[0];
+        let cover = first.cover.as_ref().map(|key| match first.source {
+            Source::Joined(_) => key.clone(),
+            _ => source::part_key(first.id, key),
+        });
+        let replaces: Vec<BookId> = chosen.iter().map(|e| e.id).collect();
+        let parts: Vec<source::Part> = chosen.iter().flat_map(|e| e.parts()).collect();
+        let details = Details::joined(&parts);
+        self.last_id += 1;
+        let entry = Entry {
+            cover,
+            ..Entry::waiting(self.last_id, Source::Joined(parts), details)
+        };
+        self.entries.retain(|e| !replaces.contains(&e.id));
+        self.entries.insert(at, entry.clone());
+        Some((entry, replaces))
+    }
+
+    /// Devolve os Livros de uma Junção que espera para o lugar dela.
+    pub fn unjoin(&mut self, id: BookId) -> Option<Vec<Entry>> {
+        if self.current == Some(id) {
+            return None;
+        }
+        let at = self
+            .entries
+            .iter()
+            .position(|e| e.id == id && e.book.is_none())?;
+        let Source::Joined(parts) = &self.entries[at].source else {
+            return None;
+        };
+        let books: Vec<Entry> = parts
+            .iter()
+            .cloned()
+            .map(|part| Entry {
+                edited: part.edited,
+                cover: part.cover,
+                ..Entry::waiting(part.id, part.source, part.details)
+            })
+            .collect();
+        self.entries.splice(at..=at, books.clone());
+        Some(books)
     }
 
     pub fn get(&self, id: BookId) -> Option<&Entry> {

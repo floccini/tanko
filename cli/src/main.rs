@@ -80,6 +80,8 @@ fn main() -> ExitCode {
         | Event::Removed { .. }
         | Event::Located { .. }
         | Event::Edited { .. }
+        | Event::Joined { .. }
+        | Event::Unjoined { .. }
         | Event::Images { .. }
         | Event::Thumbnail { .. }
         | Event::PreviewFailed { .. }

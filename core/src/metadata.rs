@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::source::{Pages, Source};
+use crate::source::{Pages, Part, Source};
 
 /// Acima disto é um ano, que o `ComicInfo.xml` de HQs às vezes guarda no volume.
 const FIRST_YEAR: u32 = 1900;
@@ -32,6 +32,32 @@ impl Details {
             name.push_str(&format!(" - {title}"));
         }
         name
+    }
+
+    /// A sugestão para uma Junção. Se todas as Fontes são da mesma série, é a
+    /// série, com o volume se ele também for o mesmo; senão, o começo que os
+    /// nomes têm em comum. Sem nada em comum, o nome da primeira.
+    pub(crate) fn joined(parts: &[Part]) -> Self {
+        let Some(first) = parts.first().map(|part| &part.details) else {
+            return Self::default();
+        };
+        let same_series = !first.series.is_empty()
+            && parts
+                .iter()
+                .all(|p| p.details.series.to_lowercase() == first.series.to_lowercase());
+        if same_series {
+            let same_volume = parts.iter().all(|p| p.details.volume == first.volume);
+            return Self {
+                title: first.series.clone(),
+                series: first.series.clone(),
+                volume: first.volume.filter(|_| same_volume),
+            };
+        }
+        let names: Vec<String> = parts.iter().map(|p| p.details.name()).collect();
+        Self {
+            title: in_common(&names).unwrap_or_else(|| first.name()),
+            ..Self::default()
+        }
     }
 
     /// Sem espaços sobrando nem caracteres de controle. O título nunca fica
@@ -65,6 +91,77 @@ impl Details {
         }
         .cleaned(source)
     }
+}
+
+/// Palavras que só anunciam o número que vem depois.
+const NUMBER_MARKS: [&str; 14] = [
+    "c",
+    "cap",
+    "capítulo",
+    "capitulo",
+    "ch",
+    "chapter",
+    "ep",
+    "episódio",
+    "episodio",
+    "parte",
+    "part",
+    "v",
+    "vol",
+    "volume",
+];
+
+/// O começo igual de todos os nomes, comparando palavras e números inteiros,
+/// sem as marcas entre parênteses nem o que sobra antes do número.
+fn in_common(names: &[String]) -> Option<String> {
+    let names: Vec<String> = names
+        .iter()
+        .map(|name| clean(&without_tags(name)))
+        .collect();
+    let tokens: Vec<Vec<&str>> = names.iter().map(|name| tokens(name)).collect();
+    let (first, others) = tokens.split_first()?;
+    let mut common = first.len();
+    for other in others {
+        common = first[..common]
+            .iter()
+            .zip(other)
+            .take_while(|(a, b)| a.to_lowercase() == b.to_lowercase())
+            .count();
+    }
+    let dangling = |token: &&str| {
+        token
+            .chars()
+            .all(|c| c.is_whitespace() || "-–—_,.:;#~+&([{".contains(c))
+            || NUMBER_MARKS.contains(&token.to_lowercase().as_str())
+    };
+    while common > 0 && dangling(&first[common - 1]) {
+        common -= 1;
+    }
+    let title = first[..common].concat();
+    (!title.is_empty()).then_some(title)
+}
+
+/// Separa em sequências de letras, sequências de dígitos e sinais soltos.
+fn tokens(name: &str) -> Vec<&str> {
+    let class = |c: char| match c {
+        c if c.is_alphabetic() => 1,
+        c if c.is_ascii_digit() => 2,
+        _ => 0,
+    };
+    let mut tokens = Vec::new();
+    let mut rest = name;
+    while let Some(first) = rest.chars().next() {
+        let kind = class(first);
+        let end = if kind == 0 {
+            first.len_utf8()
+        } else {
+            rest.find(|c| class(c) != kind).unwrap_or(rest.len())
+        };
+        let (head, tail) = rest.split_at(end);
+        tokens.push(head);
+        rest = tail;
+    }
+    tokens
 }
 
 /// Se o título já diz a série, como em "Berserk" ou "Berserk - Capítulo 5".

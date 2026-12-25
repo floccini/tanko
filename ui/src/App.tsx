@@ -54,6 +54,7 @@ export function App() {
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
   const [editing, setEditing] = useState<number | null>(null);
+  const [selection, setSelection] = useState<number[]>([]);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
@@ -225,15 +226,25 @@ export function App() {
     setRuns((n) => n - 1);
   }
 
+  // Abre os dados da Junção, para conferir o título sugerido e a ordem.
+  function join(ids: number[]) {
+    setSelection([]);
+    void send({ type: "join", ids }, (event) => {
+      if (event.type === "joined") setEditing(event.id);
+    });
+  }
+
   async function save(
     id: number,
     details: Details | null,
+    order: number[] | null,
     cover: { image: string | null } | null,
   ) {
     setEditing(null);
     // Converter espera a correção ser gravada.
     setSaving(true);
     if (details) await send({ type: "edit", id, details });
+    if (order) await send({ type: "reorder", id, parts: order });
     if (cover) await send({ type: "setCover", id, image: cover.image });
     setSaving(false);
   }
@@ -253,6 +264,13 @@ export function App() {
       key={book.id}
       book={book}
       version={choices?.readingDirection ?? ""}
+      selected={joinable.includes(book) ? selection.includes(book.id) : undefined}
+      onSelect={(selected) =>
+        setSelection((ids) =>
+          selected ? [...ids, book.id] : ids.filter((id) => id !== book.id),
+        )
+      }
+      onUnjoin={() => void send({ type: "unjoin", id: book.id })}
       onEdit={() => setEditing(book.id)}
       onRemove={() => void send({ type: "remove", id: book.id })}
       onConvertAnyway={() =>
@@ -269,6 +287,15 @@ export function App() {
   // Os que falharam ou foram pulados ficam na Fila e podem ser tentados de novo.
   const pending = books.filter((b) => b.state.step !== "done");
   const finished = books.filter((b) => b.state.step === "done");
+  // Com um Livro só não há o que juntar. Os que sumiram ou estão sendo
+  // convertidos ficam de fora.
+  const candidates = pending.filter(
+    (b) =>
+      b.state.step !== "converting" &&
+      !(b.state.step === "failed" && b.state.error.kind === "sourceNotFound"),
+  );
+  const joinable = candidates.length > 1 ? candidates : [];
+  const chosen = joinable.filter((b) => selection.includes(b.id)).map((b) => b.id);
   // O painel fecha se o Livro sair da Fila ou começar a ser convertido.
   const edited = pending.find((b) => b.id === editing && b.state.step !== "converting");
 
@@ -298,6 +325,11 @@ export function App() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="font-semibold">{texts.queue(pending.length)}</h1>
               <div className="flex flex-wrap gap-2">
+                {chosen.length > 1 && (
+                  <Button className={quiet} onClick={() => join(chosen)}>
+                    {texts.join.button(chosen.length)}
+                  </Button>
+                )}
                 <Button className={quiet} onClick={chooseFiles}>
                   {texts.addFiles}
                 </Button>
@@ -306,6 +338,7 @@ export function App() {
                 </Button>
               </div>
             </div>
+            {chosen.length === 1 && <p className="text-sm text-muted">{texts.join.hint}</p>}
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
               {pending.map(row)}
             </ul>
@@ -422,7 +455,7 @@ export function App() {
           key={edited.id}
           book={edited}
           version={choices?.readingDirection ?? ""}
-          onSave={(details, cover) => void save(edited.id, details, cover)}
+          onSave={(details, order, cover) => void save(edited.id, details, order, cover)}
           onClose={() => setEditing(null)}
         />
       )}

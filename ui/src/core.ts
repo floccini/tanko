@@ -45,7 +45,11 @@ export type Info = Details & {
   name: string;
   /** A chave da imagem escolhida para a Capa; `null` é a primeira. */
   cover: string | null;
+  /** As Fontes reunidas, em ordem; vazio quando o Livro não é uma Junção. */
+  parts: Part[];
 };
+
+export type Part = { id: number; name: string; source: string };
 
 export type ImageRef = { key: string; name: string };
 
@@ -56,6 +60,9 @@ export type CoreCommand =
   | { type: "add"; sources: string[] }
   | { type: "edit"; id: number; details: Details }
   | { type: "setCover"; id: number; image: string | null }
+  | { type: "join"; ids: number[] }
+  | { type: "reorder"; id: number; parts: number[] }
+  | { type: "unjoin"; id: number }
   | { type: "listImages"; id: number }
   | { type: "thumbnail"; id: number; image: string | null }
   | { type: "remove"; id: number }
@@ -78,6 +85,8 @@ export type Choice = "replace" | "skip" | "keepBoth";
 export type BookEvent =
   | ({ type: "added" | "located"; id: number; source: string } & Info)
   | ({ type: "edited"; id: number } & Info)
+  | ({ type: "joined"; id: number; replaces: number[]; source: string } & Info)
+  | { type: "unjoined"; id: number; books: ({ id: number; source: string } & Info)[] }
   | { type: "removed" | "waiting" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
   | {

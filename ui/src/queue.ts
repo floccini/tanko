@@ -5,6 +5,7 @@ export type BookState =
   | { step: "waiting" }
   | { step: "converting"; done: number; total: number | null }
   | { step: "done"; book: string; sendToKindle: SendToKindle; missing: string[] }
+  | { step: "skipped" }
   | { step: "failed"; error: CoreError };
 
 export type QueuedBook = { id: number; source: string; title: string; state: BookState };
@@ -34,6 +35,8 @@ export function queueReducer(books: QueuedBook[], event: BookEvent): QueuedBook[
         sendToKindle: event.sendToKindle,
         missing: event.missing,
       });
+    case "skipped":
+      return update({ step: "skipped" });
     case "failed":
       return update({ step: "failed", error: event.error });
   }

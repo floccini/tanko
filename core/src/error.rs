@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{io, path::Path};
 
 use serde::Serialize;
 
@@ -24,11 +24,23 @@ pub enum Error {
     NoReadableImages {
         names: Vec<String>,
     },
+    /// A pasta de destino não existe.
+    FolderNotFound {
+        folder: String,
+    },
+    /// A pasta, ou o arquivo a substituir, não aceita gravação.
+    FolderDenied {
+        folder: String,
+    },
+    DiskFull,
     Write {
         detail: String,
     },
     Converter {
         detail: String,
+    },
+    UnknownProfile {
+        name: String,
     },
 }
 
@@ -39,13 +51,43 @@ impl Error {
         }
     }
 
-    pub(crate) fn write(error: impl fmt::Display) -> Self {
-        Self::Write {
-            detail: error.to_string(),
+    pub(crate) fn write(error: impl Into<io::Error>) -> Self {
+        let error = error.into();
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Self::DiskFull,
+            _ => Self::Write {
+                detail: error.to_string(),
+            },
         }
     }
 
-    pub(crate) fn unreadable(error: impl fmt::Display) -> Self {
+    /// Uma falha ao gravar na pasta de destino.
+    pub(crate) fn destination(error: io::Error, folder: &Path) -> Self {
+        // No Windows, 32 é "o arquivo está aberto em outro programa".
+        let in_use = cfg!(windows) && error.raw_os_error() == Some(32);
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::folder_not_found(folder),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                Self::folder_denied(folder)
+            }
+            _ if in_use => Self::folder_denied(folder),
+            _ => Self::write(error),
+        }
+    }
+
+    pub(crate) fn folder_not_found(folder: &Path) -> Self {
+        Self::FolderNotFound {
+            folder: folder.display().to_string(),
+        }
+    }
+
+    fn folder_denied(folder: &Path) -> Self {
+        Self::FolderDenied {
+            folder: folder.display().to_string(),
+        }
+    }
+
+    pub(crate) fn unreadable(error: impl std::fmt::Display) -> Self {
         Self::UnreadableSource {
             detail: error.to_string(),
         }

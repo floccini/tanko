@@ -1,23 +1,34 @@
 //! Linha de comando interna: repassa o comando ao núcleo. Não vai no instalador.
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{cell::Cell, path::PathBuf, process::ExitCode};
 
-use tanko_core::{Command, Core, Event, Folders, Format, SendToKindle};
+use tanko_core::{Choice, Command, Core, Event, Folders, Format, SendToKindle};
 
-const USAGE: &str =
-    "uso: tanko-cli [--mobi | --azw3 | --epub] <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
+const USAGE: &str = "uso: tanko-cli [--mobi | --azw3 | --epub] [--perfil <id>] \
+<CBZ, ZIP, pasta ou imagem> [pasta de destino]";
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1).map(PathBuf::from).peekable();
-    let format = match args.peek().and_then(|arg| arg.to_str()) {
-        Some("--mobi") => Some(Format::Mobi),
-        Some("--azw3") => Some(Format::Azw3),
-        Some("--epub") => Some(Format::Epub),
-        _ => None,
-    };
-    if format.is_some() {
-        args.next();
+    let mut args = std::env::args_os().skip(1).peekable();
+    let (mut format, mut profile) = (Format::default(), None);
+    while let Some(option) = args.next_if(|a| a.to_string_lossy().starts_with("--")) {
+        match option.to_str() {
+            Some("--mobi") => format = Format::Mobi,
+            Some("--azw3") => format = Format::Azw3,
+            Some("--epub") => format = Format::Epub,
+            Some("--perfil") => match args.next() {
+                Some(id) => profile = Some(id.to_string_lossy().into_owned()),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
     }
+    let mut args = args.map(PathBuf::from);
     let (Some(source), dest, None) = (args.next(), args.next(), args.next()) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -26,14 +37,14 @@ fn main() -> ExitCode {
         eprintln!("Pasta Documentos não encontrada; informe a pasta de destino.");
         return ExitCode::from(2);
     };
+    // A linha de comando não lembra o Perfil: cada execução começa do padrão.
+    let temp = std::env::temp_dir().join(format!("tanko-cli-{}", std::process::id()));
     let core = Core::new(Folders {
         books,
-        work: std::env::temp_dir().join("tanko-cli"),
-        // A linha de comando não guarda escolhas.
-        data: std::env::temp_dir().join("tanko-cli"),
+        work: temp.join("trabalho"),
+        data: temp.join("dados"),
     });
-    let mut code = ExitCode::SUCCESS;
-    let format = format.unwrap_or_default();
+    let failed = Cell::new(false);
     let mut report = |event| match event {
         Event::Added { title, .. } => eprintln!("Convertendo {title}"),
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
@@ -51,23 +62,44 @@ fn main() -> ExitCode {
                 eprintln!("Acima de 200 MB: a página do Send to Kindle vai recusar.");
             }
         }
-        Event::Failed { error, .. } => {
+        Event::Failed { error, .. } | Event::Rejected { error } => {
             eprintln!("Falhou: {error:?}");
-            code = ExitCode::FAILURE;
+            failed.set(true);
         }
-        // A linha de comando não usa configurações.
+        // A linha de comando nunca sobrescreve: fica com os dois.
+        Event::Conflict { id, .. } => core.execute(
+            Command::ResolveConflict {
+                id,
+                choice: Choice::KeepBoth,
+                apply_to_all: true,
+            },
+            |_| {},
+        ),
         Event::Waiting { .. }
         | Event::Started { .. }
         | Event::Removed { .. }
+        | Event::Skipped { .. }
         | Event::Settings { .. }
-        | Event::SettingsNotSaved { .. } => {}
+        | Event::SettingsNotSaved { .. }
+        | Event::Profiles { .. } => {}
     };
-    core.execute(
-        Command::Add {
-            sources: vec![source],
-        },
-        &mut report,
-    );
-    core.execute(Command::ConvertQueue { format }, &mut report);
-    code
+    if let Some(id) = profile {
+        core.execute(Command::SelectProfile { id }, &mut report);
+    }
+    // Um Perfil recusado não pode virar um Livro no Perfil errado.
+    if !failed.get() {
+        core.execute(
+            Command::Add {
+                sources: vec![source],
+            },
+            &mut report,
+        );
+        core.execute(Command::ConvertQueue { format }, &mut report);
+    }
+    let _ = std::fs::remove_dir_all(temp);
+    if failed.get() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }

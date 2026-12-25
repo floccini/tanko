@@ -3,8 +3,10 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
-use support::{Sandbox, add, image, jpeg, read_azw3, read_epub, read_mobi, without_density};
-use tanko_core::{Command, Error, Event, Format, SendToKindle, Settings};
+use support::{
+    Sandbox, add, convert_answering, image, jpeg, read_azw3, read_epub, read_mobi, without_density,
+};
+use tanko_core::{Choice, Command, Error, Event, Format, SendToKindle, Settings};
 
 /// O JPEG de [`jpeg`] como ele deve aparecer no Livro.
 fn page(shade: u8) -> Vec<u8> {
@@ -27,7 +29,7 @@ fn failure(events: &[Event]) -> Error {
 
 #[test]
 fn a_cbz_becomes_a_right_to_left_fixed_layout_mobi() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "Meu Mangá & Cia v01.cbz",
         &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(90))],
@@ -46,7 +48,7 @@ fn a_cbz_becomes_a_right_to_left_fixed_layout_mobi() {
 
 #[test]
 fn pages_follow_natural_order_and_other_files_are_ignored() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "ordem.cbz",
         &[
@@ -162,7 +164,9 @@ fn an_existing_book_is_never_overwritten_and_nothing_partial_is_left() {
     let first = book(&sandbox.convert(&source));
     std::fs::write(&first, b"do usuario").unwrap();
 
-    let second = book(&sandbox.convert(&source));
+    let core = sandbox.core();
+    add(&core, &[&source]);
+    let second = book(&convert_answering(&core, |_| (Choice::KeepBoth, false)));
 
     assert_eq!(second, sandbox.books().join("n (2).mobi"));
     assert_eq!(std::fs::read(&first).unwrap(), b"do usuario");
@@ -244,7 +248,7 @@ fn chapters(list: &[(&str, usize)]) -> Vec<(String, usize)> {
 
 #[test]
 fn a_zip_becomes_a_book() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz("Vol 3.zip", &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(90))]);
 
     let path = book(&sandbox.convert(&source));
@@ -257,7 +261,7 @@ fn a_zip_becomes_a_book() {
 
 #[test]
 fn subfolders_of_an_archive_become_chapters_in_natural_order() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "serie.zip",
         &[
@@ -279,7 +283,7 @@ fn subfolders_of_an_archive_become_chapters_in_natural_order() {
 
 #[test]
 fn a_folder_becomes_a_book_with_its_subfolders_as_chapters() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     sandbox.file("Vol. 1/0.jpg", &jpeg(10));
     sandbox.file("Vol. 1/10/1.jpg", &jpeg(150));
     sandbox.file("Vol. 1/2/1.jpg", &jpeg(50));
@@ -305,7 +309,7 @@ fn a_folder_becomes_a_book_with_its_subfolders_as_chapters() {
 
 #[test]
 fn images_dropped_together_form_a_single_source() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let paths = [
         sandbox.file("Capítulo 7/10.jpg", &jpeg(150)),
         sandbox.file("Capítulo 7/2.jpg", &jpeg(50)),
@@ -409,7 +413,7 @@ fn send_to_kindle(events: &[Event]) -> Option<SendToKindle> {
 
 #[test]
 fn the_same_source_keeps_cover_index_layout_and_direction_in_every_format() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "Três & Três.cbz",
         &[("Cap 1/1.jpg", jpeg(10)), ("Cap 2 & fim/1.jpg", jpeg(90))],
@@ -454,7 +458,7 @@ fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
     // O que vem depois do fim do JPEG é ignorado ao ler, mas pesa no arquivo.
     let mut heavy = jpeg(10);
     heavy.resize(101 * 1000 * 1000, 0);
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz("pesado.cbz", &[("1.jpg", heavy.clone()), ("2.jpg", heavy)]);
 
     let events = sandbox.convert_to(&source, Format::Epub);
@@ -467,7 +471,11 @@ fn the_chosen_format_is_remembered() {
     let sandbox = Sandbox::new();
     let settings = |format| {
         [Event::Settings {
-            settings: Settings { format },
+            settings: Settings {
+                format,
+                ..Settings::default()
+            },
+            folder: sandbox.books(),
         }]
     };
     assert_eq!(
@@ -495,7 +503,8 @@ fn unreadable_settings_fall_back_to_the_defaults() {
     assert_eq!(
         sandbox.execute(Command::LoadSettings),
         [Event::Settings {
-            settings: Settings::default()
+            settings: Settings::default(),
+            folder: sandbox.books()
         }]
     );
 }

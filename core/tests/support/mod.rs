@@ -8,7 +8,7 @@ use std::{
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tanko_core::{Command, Core, Event, Folders, Format};
+use tanko_core::{Choice, Command, Core, Event, Folders, Format};
 use tempfile::TempDir;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -30,6 +30,32 @@ pub fn convert_queue(core: &Core) -> Vec<Event> {
             format: Format::default(),
         },
     )
+}
+
+/// Converte a Fila respondendo a cada conflito com `(escolha, aplicar a todos)`.
+pub fn convert_answering(
+    core: &Core,
+    mut answer: impl FnMut(&Path) -> (Choice, bool),
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    let convert = Command::ConvertQueue {
+        format: Format::default(),
+    };
+    core.execute(convert, |event| {
+        if let Event::Conflict { id, book } = &event {
+            let (choice, apply_to_all) = answer(book);
+            core.execute(
+                Command::ResolveConflict {
+                    id: *id,
+                    choice,
+                    apply_to_all,
+                },
+                |_| {},
+            );
+        }
+        events.push(event);
+    });
+    events
 }
 
 /// Uma imagem lisa, com um tom que a identifica.
@@ -63,6 +89,10 @@ impl Sandbox {
         self.dir.path().join("trabalho")
     }
 
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("dados")
+    }
+
     pub fn cbz(&self, name: &str, entries: &[(&str, Vec<u8>)]) -> PathBuf {
         let path = self.dir.path().join(name);
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -73,10 +103,6 @@ impl Sandbox {
         }
         zip.finish().unwrap();
         path
-    }
-
-    pub fn data(&self) -> PathBuf {
-        self.dir.path().join("dados")
     }
 
     /// Um ZIP com a entrada marcada como protegida por senha.
@@ -95,6 +121,7 @@ impl Sandbox {
         path
     }
 
+    /// Um núcleo novo, como o de quem acabou de abrir o app.
     pub fn core(&self) -> Core {
         Core::new(Folders {
             books: self.books(),
@@ -125,6 +152,17 @@ impl Sandbox {
         let core = self.core();
         add(&core, paths);
         convert_queue(&core)
+    }
+
+    pub fn select(&self, profile: &str) -> Vec<Event> {
+        self.execute(Command::SelectProfile { id: profile.into() })
+    }
+
+    /// Um ambiente em que as imagens entram como são.
+    pub fn original() -> Self {
+        let sandbox = Self::new();
+        sandbox.select("original");
+        sandbox
     }
 
     /// Grava um arquivo solto, criando as pastas do caminho.

@@ -7,14 +7,14 @@ import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { ConflictDialog } from "./ConflictDialog";
+import { execute, type Choice, type CoreCommand, type CoreEvent, type Format } from "./core";
+import { errorText } from "./errors";
+import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
+import { primary, quiet } from "./styles";
 
-const button =
-  "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
-const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
-const quiet = `${button} border border-line bg-raised hover:border-muted`;
 const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
@@ -25,18 +25,38 @@ export function App() {
   const converting = runs > 0;
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
+  const [saving, setSaving] = useState(false);
+
   // Vazio até o núcleo dizer qual foi a última escolha.
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
+  const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
+  const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
+
   const receive = useCallback((event: CoreEvent) => {
-    if (event.type === "settings") {
-      setChosenFormat(event.settings.format);
-      setFormatNotSaved(false);
-    } else if (event.type === "settingsNotSaved") {
-      setFormatNotSaved(true);
-    } else {
-      dispatch(event);
+    switch (event.type) {
+      case "conflict":
+        setConflict(event);
+        break;
+      case "settings":
+        setChosenFormat(event.settings.format);
+        setFormatNotSaved(false);
+        setDestination({ folder: event.folder, custom: event.settings.destination !== null });
+        break;
+      case "settingsNotSaved":
+        setFormatNotSaved(true);
+        break;
+      case "profiles":
+        setProfiles({ list: event.profiles, selected: event.selected });
+        break;
+      case "rejected":
+        setBroken(errorText(event.error));
+        break;
+      default:
+        dispatch(event);
     }
   }, []);
 
@@ -46,7 +66,7 @@ export function App() {
       try {
         await execute(command, receive);
       } catch (error) {
-        setBroken(String(error));
+        setBroken(`${texts.errors.unexpected()} ${String(error)}`);
       }
     },
     [receive],
@@ -69,11 +89,20 @@ export function App() {
 
   useEffect(() => {
     void send({ type: "loadSettings" });
+    void send({ type: "listProfiles" });
   }, [send]);
 
   function chooseFormat(chosen: Format) {
     setChosenFormat(chosen);
     void send({ type: "setFormat", format: chosen });
+  }
+
+  async function changeProfile(id: string) {
+    // Mostra a escolha já; o núcleo responde com o que ficou gravado.
+    setProfiles((current) => current && { ...current, selected: id });
+    setSaving(true);
+    await send({ type: "selectProfile", id });
+    setSaving(false);
   }
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
@@ -93,16 +122,29 @@ export function App() {
     if (path) add([path]);
   }
 
+  async function chooseDestination() {
+    const folder = await open({ title: texts.destinationDialogTitle, directory: true });
+    if (folder) await send({ type: "setDestination", folder });
+  }
+
+  function resolve(choice: Choice, applyToAll: boolean) {
+    if (!conflict) return;
+    setConflict(null);
+    void send({ type: "resolveConflict", id: conflict.id, choice, applyToAll });
+  }
+
   async function convert(command: CoreCommand) {
     setRuns((n) => n + 1);
     await send(command);
     setRuns((n) => n - 1);
   }
 
-  const count = (step: "done" | "failed") => books.filter((b) => b.state.step === step).length;
+  const count = (step: "done" | "failed" | "skipped") =>
+    books.filter((b) => b.state.step === step).length;
   const done = count("done");
   const failed = count("failed");
-  // Os que falharam podem ser tentados de novo.
+  const skipped = count("skipped");
+  // Os que falharam ou foram pulados podem ser tentados de novo.
   const pending = books.length - done;
 
   return (
@@ -146,7 +188,7 @@ export function App() {
                   book={book}
                   onRemove={() => void send({ type: "remove", id: book.id })}
                   onConvertAnyway={() =>
-                    format && void convert({ type: "convertAnyway", id: book.id, format })
+                    format && !saving && void convert({ type: "convertAnyway", id: book.id, format })
                   }
                 />
               ))}
@@ -156,12 +198,10 @@ export function App() {
       </section>
 
       <div aria-live="polite" className="text-sm empty:hidden">
-        {broken !== null && (
-          <p className="text-danger select-text">
-            {texts.errors.unexpected()} {broken}
-          </p>
+        {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
+        {!converting && done + failed + skipped > 0 && (
+          <p>{texts.summary(done, failed, skipped)}</p>
         )}
-        {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
 
       {format && (
@@ -196,16 +236,40 @@ export function App() {
         </div>
       )}
 
-      <footer className="flex items-center justify-between gap-4">
-        <p className="text-sm text-muted">{texts.destination}</p>
-        <Button
-          className={primary}
-          disabled={!format || pending === 0 || converting}
-          onClick={() => format && void convert({ type: "convertQueue", format })}
-        >
-          {converting ? texts.converting : texts.convert}
-        </Button>
+      <footer className="flex flex-col gap-3">
+        {destination && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p className="min-w-0 flex-1 truncate text-muted" title={destination.folder}>
+              {texts.destination} <span className="select-text">{destination.folder}</span>
+            </p>
+            {destination.custom && (
+              <Button
+                className={quiet}
+                disabled={converting}
+                onClick={() => void send({ type: "setDestination", folder: null })}
+              >
+                {texts.defaultFolder}
+              </Button>
+            )}
+            <Button className={quiet} disabled={converting} onClick={chooseDestination}>
+              {texts.changeFolder}
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          {profiles && (
+            <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          <Button
+            className={`${primary} ml-auto`}
+            disabled={!format || pending === 0 || converting || saving}
+            onClick={() => format && void convert({ type: "convertQueue", format })}
+          >
+            {converting ? texts.converting : texts.convert}
+          </Button>
+        </div>
       </footer>
+      {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>
   );
 }

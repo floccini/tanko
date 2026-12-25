@@ -54,7 +54,7 @@ fn outcomes(events: &[Event]) -> Vec<&Event> {
 
 #[test]
 fn a_corrupt_image_stops_the_book_and_every_one_is_listed() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = damaged(&sandbox, "a.cbz");
 
     let events = sandbox.convert(&source);
@@ -72,7 +72,7 @@ fn a_corrupt_image_stops_the_book_and_every_one_is_listed() {
 
 #[test]
 fn the_other_books_in_the_queue_are_still_made() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let first = damaged(&sandbox, "a.cbz");
     let second = sandbox.cbz("b.cbz", &[("1.jpg", jpeg(10))]);
     let core = sandbox.core();
@@ -85,7 +85,7 @@ fn the_other_books_in_the_queue_are_still_made() {
 
 #[test]
 fn converting_anyway_leaves_the_corrupt_images_out_and_says_so() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = damaged(&sandbox, "a.cbz");
     let core = sandbox.core();
     add(&core, &[&source]);
@@ -113,7 +113,7 @@ fn converting_anyway_leaves_the_corrupt_images_out_and_says_so() {
 
 #[test]
 fn converting_anyway_during_a_conversion_waits_for_its_turn() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let first = damaged(&sandbox, "a.cbz");
     let second = sandbox.cbz("b.cbz", &[("1.jpg", jpeg(10))]);
     let core = sandbox.core();
@@ -145,7 +145,7 @@ fn converting_anyway_during_a_conversion_waits_for_its_turn() {
 
 #[test]
 fn converting_anyway_does_nothing_for_a_book_that_is_not_waiting() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz("a.cbz", &[("1.jpg", jpeg(10))]);
     let core = sandbox.core();
     add(&core, &[&source]);
@@ -158,7 +158,7 @@ fn converting_anyway_does_nothing_for_a_book_that_is_not_waiting() {
 
 #[test]
 fn a_source_with_no_readable_image_makes_no_book_even_if_asked() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz("a.cbz", &[("1.jpg", cut())]);
     let core = sandbox.core();
     add(&core, &[&source]);
@@ -174,7 +174,7 @@ fn a_source_with_no_readable_image_makes_no_book_even_if_asked() {
 
 #[test]
 fn a_jpeg_is_only_whole_if_it_reaches_its_own_end() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     // Um segmento de metadados com um marcador de fim, como o de uma miniatura.
     let with_thumbnail = |data: Vec<u8>| {
         let mut out = vec![0xff, 0xd8, 0xff, 0xe1, 0x00, 0x06, 0xff, 0xd8, 0xff, 0xd9];
@@ -207,7 +207,7 @@ fn a_jpeg_is_only_whole_if_it_reaches_its_own_end() {
 
 #[test]
 fn a_corrupt_loose_image_in_a_folder_is_listed_too() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let folder = sandbox.dir.path().join("pasta");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("1.jpg"), cut()).unwrap();
@@ -223,7 +223,7 @@ fn a_corrupt_loose_image_in_a_folder_is_listed_too() {
 
 #[test]
 fn a_chapter_that_starts_with_a_corrupt_image_still_enters_the_index() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::original();
     let source = sandbox.cbz(
         "a.cbz",
         &[

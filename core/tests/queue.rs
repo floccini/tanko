@@ -3,7 +3,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::{Sandbox, add, convert_queue, jpeg, run};
-use tanko_core::{BookId, Command, Core, Error, Event};
+use tanko_core::{BookId, Command, Core, Error, Event, Format};
 
 fn book(sandbox: &Sandbox, name: &str) -> PathBuf {
     sandbox.cbz(name, &[("1.jpg", jpeg(10))])
@@ -137,7 +137,10 @@ fn the_queue_can_change_while_it_is_being_converted() {
 
     let mut during = Vec::new();
     let mut events = Vec::new();
-    core.execute(Command::ConvertQueue, |event| {
+    let all = Command::ConvertQueue {
+        format: Format::default(),
+    };
+    core.execute(all, |event| {
         if event == (Event::Started { id: 1 }) {
             // O que está sendo convertido não sai; o que espera, sim.
             during.extend(run(&core, Command::Remove { id: 1 }));

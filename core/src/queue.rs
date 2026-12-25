@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BookId, Error, source::Source};
+use crate::{BookId, Error, SendToKindle, source::Source};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -15,6 +15,9 @@ pub struct Entry {
     /// O arquivo do Livro pronto; com ele, o Livro está nos Concluídos.
     #[serde(default)]
     pub book: Option<PathBuf>,
+    /// O que o Send to Kindle faz com o Livro pronto, se ele é um EPUB.
+    #[serde(default)]
+    pub send_to_kindle: Option<SendToKindle>,
     /// Por que a última tentativa não deu certo.
     #[serde(default)]
     pub error: Option<Error>,
@@ -64,6 +67,7 @@ impl Queue {
             source: source.clone(),
             title: source.title(),
             book: None,
+            send_to_kindle: None,
             error: None,
         };
         self.entries.push(entry.clone());
@@ -126,13 +130,20 @@ impl Queue {
         Some(entry.clone())
     }
 
-    pub fn finish(&mut self, id: BookId, result: &Result<PathBuf, Error>) {
+    pub fn finish(&mut self, id: BookId, result: &Result<Done, Error>) {
         self.current = None;
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-            entry.book = result.as_ref().ok().cloned();
+            entry.book = result.as_ref().ok().map(|done| done.book.clone());
+            entry.send_to_kindle = result.as_ref().ok().and_then(|done| done.send_to_kindle);
             entry.error = result.as_ref().err().cloned();
         }
     }
+}
+
+/// O que fica de um Livro convertido.
+pub struct Done {
+    pub book: PathBuf,
+    pub send_to_kindle: Option<SendToKindle>,
 }
 
 pub enum Located {

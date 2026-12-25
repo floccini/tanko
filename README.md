@@ -2,9 +2,9 @@
 
 App para Windows, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
-> Em construção. Hoje o app faz um caminho só: recebe CBZ, ZIP, imagens ou pastas e grava um MOBI de cada Fonte em `Documentos\Tankō`.
+> Em construção. Hoje o app recebe CBZ, ZIP, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada Fonte em `Documentos\Tankō`.
 > A Fila e os Concluídos continuam lá quando o app é reaberto. Limpar um Concluído não apaga o arquivo.
-> O MOBI é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
+> O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
 
 ## Objetivo do MVP
 
@@ -34,7 +34,7 @@ Precisa de Rust, Node 22 e, no Linux, das [dependências do Tauri](https://tauri
 npm ci
 npm run tauri dev                          # o app
 cargo test                                 # testes do núcleo
-cargo run -p tanko-cli -- manga.cbz saida  # a mesma conversão, sem tela
+cargo run -p tanko-cli -- --epub manga.cbz saida  # a mesma conversão, sem tela
 ```
 
 | Pasta | O que tem |

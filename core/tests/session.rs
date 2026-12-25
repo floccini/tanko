@@ -6,7 +6,7 @@ mod support;
 use std::{fs, path::PathBuf};
 
 use support::{Sandbox, add, convert_queue, jpeg, run};
-use tanko_core::{Command, Core, Error, Event};
+use tanko_core::{Command, Core, Error, Event, Format, SendToKindle};
 
 fn book(sandbox: &Sandbox, name: &str) -> PathBuf {
     sandbox.cbz(name, &[("1.jpg", jpeg(10))])
@@ -30,6 +30,7 @@ fn completed(sandbox: &Sandbox, id: u64, name: &str) -> Event {
     Event::Completed {
         id,
         book: sandbox.books().join(name),
+        send_to_kindle: None,
     }
 }
 
@@ -100,11 +101,16 @@ fn an_interrupted_book_waits_again_and_leaves_no_partial_files() {
     add(&core, &[&source]);
     // O que está gravado no meio da conversão é o que um fechamento deixa.
     let mut saved = Vec::new();
-    core.execute(Command::ConvertQueue, |event| {
-        if matches!(event, Event::Progress { done: 1, .. }) {
-            saved = fs::read(sandbox.data().join("fila.json")).unwrap();
-        }
-    });
+    core.execute(
+        Command::ConvertQueue {
+            format: Format::Mobi,
+        },
+        |event| {
+            if matches!(event, Event::Progress { done: 1, .. }) {
+                saved = fs::read(sandbox.data().join("fila.json")).unwrap();
+            }
+        },
+    );
     fs::write(sandbox.data().join("fila.json"), saved).unwrap();
     fs::remove_file(sandbox.books().join("a.mobi")).unwrap();
     let job = sandbox.work().join("job-1-2-3");
@@ -346,4 +352,28 @@ fn loose_images_are_missing_if_any_one_is_and_can_be_located_together() {
         },
     );
     assert_eq!(reopen(&sandbox).1.len(), 1);
+}
+
+#[test]
+fn a_finished_epub_still_offers_send_to_kindle_after_reopening() {
+    let sandbox = Sandbox::new();
+    let core = sandbox.core();
+    add(&core, &[&book(&sandbox, "a.cbz")]);
+    run(
+        &core,
+        Command::ConvertQueue {
+            format: Format::Epub,
+        },
+    );
+
+    let (_, events) = reopen(&sandbox);
+
+    assert_eq!(
+        events.last(),
+        Some(&Event::Completed {
+            id: 1,
+            book: sandbox.books().join("a.epub"),
+            send_to_kindle: Some(SendToKindle::Accepted),
+        })
+    );
 }

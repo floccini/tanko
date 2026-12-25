@@ -2,12 +2,22 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use tanko_core::{Command, Core, Event, Folders};
+use tanko_core::{Command, Core, Event, Folders, Format, SendToKindle};
 
-const USAGE: &str = "uso: tanko-cli <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
+const USAGE: &str =
+    "uso: tanko-cli [--mobi | --azw3 | --epub] <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1).map(PathBuf::from);
+    let mut args = std::env::args_os().skip(1).map(PathBuf::from).peekable();
+    let format = match args.peek().and_then(|arg| arg.to_str()) {
+        Some("--mobi") => Some(Format::Mobi),
+        Some("--azw3") => Some(Format::Azw3),
+        Some("--epub") => Some(Format::Epub),
+        _ => None,
+    };
+    if format.is_some() {
+        args.next();
+    }
     let (Some(source), dest, None) = (args.next(), args.next(), args.next()) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -25,15 +35,28 @@ fn main() -> ExitCode {
         data: data.clone(),
     });
     let mut code = ExitCode::SUCCESS;
+    let format = format.unwrap_or_default();
     let mut report = |event| match event {
         Event::Added { title, .. } => eprintln!("Convertendo {title}"),
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
-        Event::Completed { book, .. } => eprintln!("Pronto: {}", book.display()),
+        Event::Completed {
+            book,
+            send_to_kindle,
+            ..
+        } => {
+            eprintln!("Pronto: {}", book.display());
+            if send_to_kindle == Some(SendToKindle::TooLarge) {
+                eprintln!("Acima de 200 MB: a página do Send to Kindle vai recusar.");
+            }
+        }
         Event::Failed { error, .. } => {
             eprintln!("Falhou: {error:?}");
             code = ExitCode::FAILURE;
         }
-        Event::NotSaved { .. }
+        // A linha de comando não usa configurações nem continua sessões.
+        Event::Settings { .. }
+        | Event::SettingsNotSaved { .. }
+        | Event::NotSaved { .. }
         | Event::SavedDataDamaged
         | Event::Located { .. }
         | Event::Started { .. }
@@ -45,7 +68,7 @@ fn main() -> ExitCode {
         },
         &mut report,
     );
-    core.execute(Command::ConvertQueue, &mut report);
+    core.execute(Command::ConvertQueue { format }, &mut report);
     let _ = std::fs::remove_dir_all(data);
     code
 }

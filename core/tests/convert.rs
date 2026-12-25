@@ -3,8 +3,8 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use image::ImageFormat;
-use support::{Sandbox, add, image, jpeg, read_mobi, without_density};
-use tanko_core::{Error, Event};
+use support::{Sandbox, add, image, jpeg, read_azw3, read_epub, read_mobi, without_density};
+use tanko_core::{Command, Error, Event, Format, SendToKindle, Settings};
 
 /// O JPEG de [`jpeg`] como ele deve aparecer no Livro.
 fn page(shade: u8) -> Vec<u8> {
@@ -134,7 +134,11 @@ fn progress_is_reported_until_completion() {
                 done: 3,
                 total: 3
             },
-            Event::Completed { id: 1, book: path },
+            Event::Completed {
+                id: 1,
+                book: path,
+                send_to_kindle: None
+            },
         ]
     );
 }
@@ -393,4 +397,104 @@ fn every_kind_of_source_says_why_it_was_refused() {
     );
     assert!(Sandbox::files_in(&sandbox.books()).is_empty());
     assert!(Sandbox::files_in(&sandbox.work()).is_empty());
+}
+
+fn send_to_kindle(events: &[Event]) -> Option<SendToKindle> {
+    match events.last() {
+        Some(Event::Completed { send_to_kindle, .. }) => *send_to_kindle,
+        other => panic!("esperava um Livro, veio {other:?}"),
+    }
+}
+
+#[test]
+fn the_same_source_keeps_cover_index_layout_and_direction_in_every_format() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz(
+        "Três & Três.cbz",
+        &[("Cap 1/1.jpg", jpeg(10)), ("Cap 2 & fim/1.jpg", jpeg(90))],
+    );
+    type Read = fn(&Path) -> support::Book;
+    let formats: [(Format, &str, Read, Vec<Vec<u8>>); 3] = [
+        (Format::Mobi, "mobi", read_mobi, vec![page(10), page(90)]),
+        (Format::Azw3, "azw3", read_azw3, vec![page(10), page(90)]),
+        // No EPUB as imagens são as da Fonte, sem a passagem pelo conversor.
+        (Format::Epub, "epub", read_epub, vec![jpeg(10), jpeg(90)]),
+    ];
+
+    for (format, extension, read, expected) in formats {
+        let events = sandbox.convert_to(&source, format);
+
+        let path = book(&events);
+        assert_eq!(
+            path,
+            sandbox.books().join(format!("Três & Três.{extension}"))
+        );
+        assert_eq!(
+            send_to_kindle(&events),
+            (format == Format::Epub).then_some(SendToKindle::Accepted)
+        );
+        let read = read(&path);
+        assert_eq!(read.title, "Três & Três", "{extension}");
+        assert!(read.fixed_layout, "{extension}");
+        assert_eq!(
+            read.chapters,
+            chapters(&[("Cap 1", 0), ("Cap 2 & fim", 1)]),
+            "{extension}"
+        );
+        assert_eq!(read.page_progression, "rtl", "{extension}");
+        assert_eq!(read.cover, expected[0], "{extension}");
+        assert_eq!(read.pages, expected, "{extension}");
+    }
+    assert!(Sandbox::files_in(&sandbox.work()).is_empty());
+}
+
+#[test]
+fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
+    // O que vem depois do fim do JPEG é ignorado ao ler, mas pesa no arquivo.
+    let mut heavy = jpeg(10);
+    heavy.resize(101 * 1000 * 1000, 0);
+    let sandbox = Sandbox::new();
+    let source = sandbox.cbz("pesado.cbz", &[("1.jpg", heavy.clone()), ("2.jpg", heavy)]);
+
+    let events = sandbox.convert_to(&source, Format::Epub);
+
+    assert_eq!(send_to_kindle(&events), Some(SendToKindle::TooLarge));
+}
+
+#[test]
+fn the_chosen_format_is_remembered() {
+    let sandbox = Sandbox::new();
+    let settings = |format| {
+        [Event::Settings {
+            settings: Settings { format },
+        }]
+    };
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        settings(Format::Mobi)
+    );
+
+    let saved = sandbox.execute(Command::SetFormat {
+        format: Format::Epub,
+    });
+
+    assert_eq!(saved, settings(Format::Epub));
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        settings(Format::Epub)
+    );
+}
+
+#[test]
+fn unreadable_settings_fall_back_to_the_defaults() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.data()).unwrap();
+    std::fs::write(sandbox.data().join("configuracoes.json"), b"{ quebrado").unwrap();
+
+    assert_eq!(
+        sandbox.execute(Command::LoadSettings),
+        [Event::Settings {
+            settings: Settings::default()
+        }]
+    );
 }

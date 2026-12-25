@@ -10,20 +10,24 @@ mod book;
 mod converter;
 mod epub;
 mod error;
+mod format;
 mod natural;
 mod queue;
+mod settings;
 mod source;
 mod store;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 
 pub use error::Error;
+pub use format::Format;
+pub use settings::Settings;
 use source::Source;
 
 /// Onde o núcleo grava.
@@ -60,7 +64,11 @@ pub enum Command {
     Locate { id: BookId, sources: Vec<PathBuf> },
     /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
     /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
-    ConvertQueue,
+    ConvertQueue { format: Format },
+    /// Pede as configurações guardadas.
+    LoadSettings,
+    /// Lembra o Formato escolhido.
+    SetFormat { format: Format },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -93,6 +101,9 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Preenchido quando o Livro é um EPUB.
+        #[serde(rename = "sendToKindle")]
+        send_to_kindle: Option<SendToKindle>,
     },
     Failed {
         id: BookId,
@@ -100,10 +111,44 @@ pub enum Event {
     },
     /// Parte dos dados guardados estava estragada e não voltou.
     SavedDataDamaged,
-    /// A mudança vale agora, mas não vai sobreviver ao fechamento.
+    /// A mudança na Fila vale agora, mas não vai sobreviver ao fechamento.
     NotSaved {
         error: Error,
     },
+    Settings {
+        settings: Settings,
+    },
+    /// A escolha vale agora, mas não ficou guardada.
+    SettingsNotSaved {
+        error: Error,
+    },
+}
+
+/// Se a página do Send to Kindle aceita o EPUB gerado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendToKindle {
+    Accepted,
+    TooLarge,
+}
+
+/// Limite por arquivo da página. Em milhões de bytes, a leitura mais cautelosa
+/// de "200 MB".
+const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
+
+/// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
+/// Livro continua pronto e quem decide é a própria página.
+fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+    (format == Format::Epub).then(|| {
+        if book
+            .metadata()
+            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
+        {
+            SendToKindle::TooLarge
+        } else {
+            SendToKindle::Accepted
+        }
+    })
 }
 
 /// Os comandos podem chegar de várias threads: a Fila aceita mudanças enquanto
@@ -112,6 +157,7 @@ pub struct Core {
     folders: Folders,
     queue: Mutex<queue::Queue>,
     damaged: bool,
+    saving: Mutex<()>,
 }
 
 /// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
@@ -130,6 +176,7 @@ impl Core {
             folders,
             queue: Mutex::new(queue::Queue::restored(entries)),
             damaged,
+            saving: Mutex::default(),
         }
     }
 
@@ -181,7 +228,11 @@ impl Core {
                 }
                 report(saved, &mut on_event);
             }
-            Command::ConvertQueue => self.convert_queue(&mut on_event),
+            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
+            Command::LoadSettings => on_event(Event::Settings {
+                settings: settings::load(&self.folders.data),
+            }),
+            Command::SetFormat { format } => on_event(self.set_format(format)),
         }
     }
 
@@ -211,7 +262,11 @@ impl Core {
                 title: entry.title,
             });
             if let Some(book) = entry.book {
-                on_event(Event::Completed { id, book });
+                on_event(Event::Completed {
+                    id,
+                    book,
+                    send_to_kindle: entry.send_to_kindle,
+                });
             } else if let Some(error) = error {
                 on_event(Event::Failed { id, error });
             }
@@ -226,7 +281,18 @@ impl Core {
         (result, saved)
     }
 
-    fn convert_queue(&self, on_event: &mut dyn FnMut(Event)) {
+    fn set_format(&self, format: Format) -> Event {
+        // Uma gravação de cada vez, para uma não desfazer a outra.
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        settings.format = format;
+        match settings::save(&self.folders.data, &settings) {
+            Ok(()) => Event::Settings { settings },
+            Err(error) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
         let pending = {
             let mut queue = self.queue();
             if queue.running {
@@ -241,10 +307,22 @@ impl Core {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &entry.source, on_event);
+            let result = self
+                .convert(id, &entry.source, format, on_event)
+                .map(|book| queue::Done {
+                    send_to_kindle: send_to_kindle(&book, format),
+                    book,
+                });
             let ((), saved) = self.change(|queue| queue.finish(id, &result));
             on_event(match result {
-                Ok(book) => Event::Completed { id, book },
+                Ok(queue::Done {
+                    book,
+                    send_to_kindle,
+                }) => Event::Completed {
+                    id,
+                    book,
+                    send_to_kindle,
+                },
                 Err(error) => Event::Failed { id, error },
             });
             report(saved, on_event);
@@ -255,6 +333,7 @@ impl Core {
         &self,
         id: BookId,
         source: &Source,
+        format: Format,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
@@ -263,6 +342,7 @@ impl Core {
                 &self.folders,
                 &converter::KindlingMobi,
                 source,
+                format,
                 &mut |done, total| on_event(Event::Progress { id, done, total }),
             )
         }))

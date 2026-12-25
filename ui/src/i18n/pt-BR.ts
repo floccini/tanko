@@ -1,7 +1,7 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
   dropTitle: "Solte o mangá aqui",
-  dropHint: "CBZ, ZIP, imagens ou pastas. Cada Fonte vira um Livro em MOBI para o Kindle.",
+  dropHint: "CBZ, ZIP, imagens ou pastas. Cada Fonte vira um Livro para o Kindle.",
   chooseFiles: "Escolher arquivos",
   chooseFolder: "Escolher pasta",
   addFiles: "Adicionar arquivos",
@@ -9,6 +9,20 @@ export const texts = {
   filesDialogTitle: "Escolher CBZ, ZIP ou imagens",
   folderDialogTitle: "Escolher uma pasta de imagens",
   dialogFilter: "CBZ, ZIP e imagens",
+  formatLabel: "Formato",
+  formats: {
+    mobi: { name: "MOBI", help: "Para copiar para o Kindle pelo cabo USB." },
+    azw3: {
+      name: "AZW3",
+      help: "Também por cabo USB. Se a Capa não aparecer no Kindle, use MOBI.",
+    },
+    epub: { name: "EPUB", help: "Para enviar sem cabo, pela página do Send to Kindle." },
+  },
+  formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
+  sendToKindle: "Abrir o Send to Kindle",
+  sendToKindleTooLarge:
+    "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
+  sendToKindleFailed: "Não consegui abrir o navegador. Acesse amazon.com.br/sendtokindle.",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
   states: {
     waiting: "Na Fila",

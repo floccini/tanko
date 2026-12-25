@@ -8,6 +8,13 @@ use std::{path::PathBuf, sync::Arc};
 use tanko_core::{Command, Core, Event, Folders};
 use tauri::{Manager, State, ipc::Channel};
 
+const SEND_TO_KINDLE: &str = "https://www.amazon.com.br/sendtokindle";
+
+#[tauri::command]
+fn open_send_to_kindle() -> Result<(), String> {
+    tauri_plugin_opener::open_url(SEND_TO_KINDLE, None::<&str>).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn execute(
     core: State<'_, Arc<Core>>,
@@ -56,7 +63,11 @@ fn main() {
             })));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![execute, show_book])
+        .invoke_handler(tauri::generate_handler![
+            execute,
+            show_book,
+            open_send_to_kindle
+        ])
         .run(tauri::generate_context!())
         .expect("não foi possível abrir o Tankō");
 }

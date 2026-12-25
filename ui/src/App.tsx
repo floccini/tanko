@@ -1,4 +1,6 @@
 import { Button } from "@base-ui/react/button";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
@@ -6,7 +8,7 @@ import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { BookRow } from "./BookRow";
-import { execute, showBook, type CoreCommand, type CoreEvent } from "./core";
+import { execute, showBook, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { DoneBooks } from "./DoneBooks";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
@@ -15,6 +17,7 @@ const button =
   "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
 const quiet = `${button} border border-line bg-raised hover:border-muted`;
+const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -25,26 +28,45 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   // O aviso de fechamento é assinado uma vez; a referência diz se há conversão.
   const busy = useRef(false);
+  // Vazio até o núcleo dizer qual foi a última escolha.
+  const [format, setChosenFormat] = useState<Format | null>(null);
+  const [formatNotSaved, setFormatNotSaved] = useState(false);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));
   }, []);
+
+  const receive = useCallback(
+    (event: CoreEvent) => {
+      if (event.type === "settings") {
+        setChosenFormat(event.settings.format);
+        setFormatNotSaved(false);
+      } else if (event.type === "settingsNotSaved") {
+        setFormatNotSaved(true);
+      } else if (event.type === "notSaved") {
+        notice(texts.notSaved);
+      } else if (event.type === "savedDataDamaged") {
+        notice(texts.damaged);
+      } else {
+        dispatch(event);
+      }
+    },
+    [notice],
+  );
 
   const send = useCallback(
     async (command: CoreCommand, watch?: (event: CoreEvent) => void) => {
       setBroken(null);
       try {
         await execute(command, (event) => {
-          if (event.type === "notSaved") notice(texts.notSaved);
-          if (event.type === "savedDataDamaged") notice(texts.damaged);
           watch?.(event);
-          dispatch(event);
+          receive(event);
         });
       } catch (error) {
         setBroken(String(error));
       }
     },
-    [notice],
+    [receive],
   );
 
   useEffect(() => {
@@ -84,6 +106,15 @@ export function App() {
     { name: texts.dialogFilter, extensions: ["cbz", "zip", "jpg", "jpeg", "png", "webp"] },
   ];
 
+  useEffect(() => {
+    void send({ type: "loadSettings" });
+  }, [send]);
+
+  function chooseFormat(chosen: Format) {
+    setChosenFormat(chosen);
+    void send({ type: "setFormat", format: chosen });
+  }
+
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
   async function chooseFiles() {
     const paths = await open({
@@ -100,11 +131,12 @@ export function App() {
   }
 
   async function start() {
+    if (!format) return;
     const run = { done: 0, failed: 0 };
     busy.current = true;
     setConverting(true);
     setSummary(run);
-    await send({ type: "convertQueue" }, (event) => {
+    await send({ type: "convertQueue", format }, (event) => {
       if (event.type === "completed") run.done += 1;
       if (event.type === "failed") run.failed += 1;
     });
@@ -143,7 +175,7 @@ export function App() {
   return (
     <main className="flex h-full flex-col gap-4 p-6">
       <section
-        className={`flex min-h-0 flex-1 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
+        className={`flex min-h-44 flex-1 flex-col gap-3 rounded-xl border-2 border-dashed p-3 ${
           dragging ? "border-accent" : "border-line"
         }`}
       >
@@ -182,7 +214,7 @@ export function App() {
       </section>
 
       {finished.length > 0 && (
-        <div className="flex max-h-1/2 shrink-0 flex-col">
+        <div className="flex max-h-1/2 min-h-7 flex-col">
           <DoneBooks count={finished.length} onClear={() => void send({ type: "clearDone" })}>
             {finished.map(row)}
           </DoneBooks>
@@ -205,9 +237,45 @@ export function App() {
         )}
       </div>
 
+      {format && (
+        <div>
+          <div className="flex items-center gap-3">
+            <span id="format-label" className="text-sm font-medium">
+              {texts.formatLabel}
+            </span>
+            <RadioGroup
+              aria-labelledby="format-label"
+              aria-describedby="format-help"
+              className="flex gap-1 rounded-lg border border-line p-1"
+              value={format}
+              onValueChange={(value) => chooseFormat(value as Format)}
+              disabled={converting}
+            >
+              {formats.map((option) => (
+                <Radio.Root
+                  key={option}
+                  value={option}
+                  className="cursor-pointer rounded-md px-3 py-1 text-sm text-muted hover:text-ink data-[checked]:bg-raised data-[checked]:font-semibold data-[checked]:text-ink data-[checked]:shadow-sm data-[disabled]:cursor-default data-[disabled]:opacity-50"
+                >
+                  {texts.formats[option].name}
+                </Radio.Root>
+              ))}
+            </RadioGroup>
+          </div>
+          <p id="format-help" className="mt-1 text-sm text-muted">
+            {texts.formats[format].help}
+          </p>
+          {formatNotSaved && <p className="text-sm text-danger">{texts.formatNotSaved}</p>}
+        </div>
+      )}
+
       <footer className="flex items-center justify-between gap-4">
         <p className="text-sm text-muted">{texts.destination}</p>
-        <Button className={primary} disabled={pending.length === 0 || converting} onClick={start}>
+        <Button
+          className={primary}
+          disabled={!format || pending.length === 0 || converting}
+          onClick={start}
+        >
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>

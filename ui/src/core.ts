@@ -19,6 +19,13 @@ export type Profile = {
 
 export type Format = "mobi" | "azw3" | "epub";
 
+export type Adjustments = {
+  cropMargins: boolean;
+  /** Só vale junto do corte das bordas. */
+  cropPageNumbers: boolean;
+  contrast: boolean;
+};
+
 export type ReadingDirection = "rtl" | "ltr";
 
 export type DoublePages = "split" | "rotate" | "splitAndRotate";
@@ -27,6 +34,7 @@ export type Settings = {
   format: Format;
   readingDirection: ReadingDirection;
   doublePages: DoublePages;
+  adjustments: Adjustments;
   destination: string | null;
 };
 
@@ -43,6 +51,7 @@ export type CoreCommand =
   | { type: "setFormat"; format: Format }
   | { type: "setReadingDirection"; direction: ReadingDirection }
   | { type: "setDoublePages"; doublePages: DoublePages }
+  | { type: "setAdjustments"; adjustments: Adjustments }
   | { type: "setDestination"; folder: string | null }
   | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
   | { type: "listProfiles" }

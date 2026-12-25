@@ -12,6 +12,7 @@ use std::{
 
 use crate::{
     Choice, DoublePages, Error, Folders, Format, ReadingDirection,
+    adjust::{Adjustments, Histogram},
     converter::Converter,
     destination::{self, Destination},
     epub::EpubWriter,
@@ -65,6 +66,7 @@ pub struct Made {
 /// As escolhas para um Livro.
 pub struct Options {
     pub profile: &'static Profile,
+    pub adjustments: Adjustments,
     pub format: Format,
     pub direction: ReadingDirection,
     pub double_pages: DoublePages,
@@ -85,6 +87,7 @@ pub fn make(
 ) -> Result<Option<Made>, Error> {
     let &Options {
         profile,
+        adjustments,
         format,
         direction,
         double_pages,
@@ -113,8 +116,25 @@ pub fn make(
         .expect("o Perfil padrão tem tela");
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
     let mut epub = EpubWriter::new(out, screen, direction)?;
-    // Um passo por imagem da Fonte e um para gravar o Livro.
-    let total = pages.len() + 1;
+    // O contraste é medido no Livro inteiro antes da primeira Página, para
+    // sair igual em todas.
+    let measuring = if adjustments.contrast && profile.screen.is_some() {
+        pages.len()
+    } else {
+        0
+    };
+    // Um passo por imagem medida, um por imagem da Fonte convertida e um para
+    // gravar o Livro.
+    let total = measuring + pages.len() + 1;
+    let mut tones = Histogram::default();
+    for index in 0..measuring {
+        // O que não puder ser lido é recusado na hora de virar Página.
+        if let Ok((_, data)) = pages.read(index) {
+            page::measure(&data, profile, &adjustments, &mut tones);
+        }
+        on_progress(index + 1, total);
+    }
+    let levels = tones.levels();
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
     direction.code().hash(&mut hash);
@@ -122,10 +142,17 @@ pub fn make(
     let mut missing = Vec::new();
     let mut chapters = HashSet::new();
     for page in 0..pages.len() {
-        match pages
-            .read(page)
-            .and_then(|(name, data)| page::render(&name, data, profile, direction, double_pages))
-        {
+        match pages.read(page).and_then(|(name, data)| {
+            page::render(
+                &name,
+                data,
+                profile,
+                &adjustments,
+                levels.as_ref(),
+                direction,
+                double_pages,
+            )
+        }) {
             Ok(views) => {
                 // Só aqui, para o Capítulo apontar para uma Página que existe.
                 if let Some(chapter) = pages.chapter(page)
@@ -147,7 +174,7 @@ pub fn make(
             Err(Error::CorruptImages { names }) => missing.extend(names),
             Err(error) => return Err(error),
         }
-        on_progress(page + 1, total);
+        on_progress(measuring + page + 1, total);
     }
     if missing.len() == pages.len() {
         return Err(Error::NoReadableImages { names: missing });

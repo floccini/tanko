@@ -4,11 +4,27 @@ use std::io::Cursor;
 
 use image::{ImageFormat, Rgb, RgbImage};
 use support::{Sandbox, image, read_azw3, read_epub, read_mobi, without_density};
-use tanko_core::{Command, DoublePages, Event, Format, ReadingDirection, Settings};
+use tanko_core::{Adjustments, Command, DoublePages, Event, Format, ReadingDirection, Settings};
 
 const LEFT: u8 = 40;
 const RIGHT: u8 = 200;
 const SINGLE: u8 = 120;
+const NO_ADJUSTMENTS: Adjustments = Adjustments {
+    crop_margins: false,
+    crop_page_numbers: false,
+    contrast: false,
+};
+
+/// O Paperwhite 2018 sem corte nem contraste, para os tons chegarem como foram
+/// desenhados.
+fn paperwhite() -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.select("paperwhite-2018");
+    sandbox.execute(Command::SetAdjustments {
+        adjustments: NO_ADJUSTMENTS,
+    });
+    sandbox
+}
 
 /// Uma Página dupla com um tom em cada metade.
 fn spread() -> Vec<u8> {
@@ -19,8 +35,7 @@ fn spread() -> Vec<u8> {
 }
 
 fn sandbox(direction: ReadingDirection, double_pages: DoublePages) -> Sandbox {
-    let sandbox = Sandbox::new();
-    sandbox.select("paperwhite-2018");
+    let sandbox = paperwhite();
     sandbox.execute(Command::SetReadingDirection { direction });
     sandbox.execute(Command::SetDoublePages { double_pages });
     sandbox
@@ -77,8 +92,7 @@ const ROTATED: (u8, u8) = (RIGHT, LEFT);
 
 #[test]
 fn the_right_half_comes_first_from_right_to_left_by_default() {
-    let sandbox = Sandbox::new();
-    sandbox.select("paperwhite-2018");
+    let sandbox = paperwhite();
 
     let book = convert(&sandbox, Format::Mobi);
 
@@ -186,6 +200,7 @@ fn both_choices_are_remembered_without_undoing_each_other() {
             profile: "paperwhite-2018".into(),
             reading_direction: ReadingDirection::LeftToRight,
             double_pages: DoublePages::SplitAndRotate,
+            adjustments: NO_ADJUSTMENTS,
             ..Settings::default()
         }
     );

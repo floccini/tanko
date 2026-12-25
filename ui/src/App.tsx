@@ -7,11 +7,12 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { AdvancedOptions, type Reading } from "./AdvancedOptions";
+import { AdvancedOptions, type Choices } from "./AdvancedOptions";
 import { BookRow } from "./BookRow";
 import { ConflictDialog } from "./ConflictDialog";
 import {
   execute,
+  type Adjustments,
   showBook,
   type Choice,
   type CoreCommand,
@@ -46,7 +47,7 @@ export function App() {
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
 
-  const [reading, setReading] = useState<Reading | null>(null);
+  const [choices, setChoices] = useState<Choices | null>(null);
   const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
 
@@ -68,7 +69,7 @@ export function App() {
           break;
         case "settings":
           setChosenFormat(event.settings.format);
-          setReading(event.settings);
+          setChoices(event.settings);
           setFormatNotSaved(false);
           setDestination({ folder: event.folder, custom: event.settings.destination !== null });
           break;
@@ -159,8 +160,8 @@ export function App() {
   }
 
   // A conversão lê estas escolhas do disco: se não gravar, a tela volta à anterior.
-  async function changeReading(command: CoreCommand, change: Partial<Reading>) {
-    setReading((current) => current && { ...current, ...change });
+  async function changeChoices(command: CoreCommand, change: Partial<Choices>) {
+    setChoices((current) => current && { ...current, ...change });
     setSaving(true);
     let refused = false;
     await execute(command, (event) => {
@@ -362,19 +363,22 @@ export function App() {
           {profiles && (
             <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
           )}
-          {reading && (
+          {choices && (
             <AdvancedOptions
-              reading={reading}
+              choices={choices}
               keepsImages={profiles?.selected === "original"}
               disabled={converting}
               onDirection={(direction) =>
-                void changeReading(
+                void changeChoices(
                   { type: "setReadingDirection", direction },
                   { readingDirection: direction },
                 )
               }
+              onAdjustments={(adjustments: Adjustments) =>
+                void changeChoices({ type: "setAdjustments", adjustments }, { adjustments })
+              }
               onDoublePages={(doublePages) =>
-                void changeReading({ type: "setDoublePages", doublePages }, { doublePages })
+                void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
               }
             />
           )}

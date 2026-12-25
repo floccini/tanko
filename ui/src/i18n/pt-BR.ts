@@ -33,9 +33,23 @@ export const texts = {
       help: "As duas metades e, em seguida, a imagem inteira de lado.",
     },
   },
-  doublePagesOriginal: "O Perfil Original não divide nem gira as imagens.",
+  doublePagesOriginal: "O Perfil Original não altera as imagens.",
   choiceNotSaved: "Não consegui guardar esta escolha. Continua valendo a anterior.",
   formatNotSaved: "Não consegui guardar o Formato escolhido para a próxima vez.",
+  adjustments: {
+    cropMargins: {
+      name: "Cortar bordas vazias",
+      help: "Tira as margens brancas ou pretas para o desenho ocupar a tela.",
+    },
+    cropPageNumbers: {
+      name: "Cortar números de página",
+      help: "Pode cortar algo do desenho que pareça um número solto.",
+    },
+    contrast: {
+      name: "Corrigir o contraste",
+      help: "De leve e igual no Livro inteiro, para scans lavados.",
+    },
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",

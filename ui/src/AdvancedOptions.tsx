@@ -1,29 +1,46 @@
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Popover } from "@base-ui/react/popover";
-import { SlidersHorizontal } from "lucide-react";
+import { Check, SlidersHorizontal } from "lucide-react";
 import { useId } from "react";
 
-import type { DoublePages, ReadingDirection } from "./core";
+import type { Adjustments, DoublePages, ReadingDirection } from "./core";
 import { texts } from "./i18n/pt-BR";
 
-export type Reading = { readingDirection: ReadingDirection; doublePages: DoublePages };
+export type Choices = {
+  readingDirection: ReadingDirection;
+  doublePages: DoublePages;
+  adjustments: Adjustments;
+};
 
 type Props = {
-  reading: Reading;
-  /** O Perfil "Original" não divide nem gira. */
+  choices: Choices;
+  /** O Perfil "Original" não altera as imagens. */
   keepsImages: boolean;
   disabled: boolean;
   onDirection: (direction: ReadingDirection) => void;
   onDoublePages: (doublePages: DoublePages) => void;
+  onAdjustments: (adjustments: Adjustments) => void;
 };
 
 /** O que quase ninguém precisa mudar, fora da tela principal. */
 export function AdvancedOptions({
-  reading,
+  choices,
   keepsImages,
   disabled,
   onDirection,
   onDoublePages,
+  onAdjustments,
 }: Props) {
+  const { adjustments } = choices;
+  const toggle = (key: keyof Adjustments, blocked = false) => (
+    <Toggle
+      {...texts.adjustments[key]}
+      checked={adjustments[key]}
+      disabled={keepsImages || blocked}
+      onChange={(checked) => onAdjustments({ ...adjustments, [key]: checked })}
+    />
+  );
+
   return (
     <Popover.Root>
       <Popover.Trigger
@@ -39,18 +56,21 @@ export function AdvancedOptions({
             <Popover.Title className="font-semibold">{texts.advanced}</Popover.Title>
             <Choice
               label={texts.readingDirection}
-              value={reading.readingDirection}
+              value={choices.readingDirection}
               options={texts.readingDirections}
               onChange={onDirection}
             />
             <Choice
               label={texts.doublePages}
-              value={reading.doublePages}
+              value={choices.doublePages}
               options={texts.doublePagesOptions}
               disabled={keepsImages}
               note={keepsImages ? texts.doublePagesOriginal : undefined}
               onChange={onDoublePages}
             />
+            {toggle("cropMargins")}
+            {toggle("cropPageNumbers", !adjustments.cropMargins)}
+            {toggle("contrast")}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -94,6 +114,42 @@ function Choice<Value extends string>(props: ChoiceProps<Value>) {
       <p id={help} className="text-sm text-muted">
         {props.note ?? props.options[props.value].help}
       </p>
+    </div>
+  );
+}
+
+type ToggleProps = {
+  name: string;
+  help: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+};
+
+function Toggle({ name, help, checked, disabled, onChange }: ToggleProps) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <Checkbox.Root
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-help`}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        className="mt-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border border-muted bg-raised data-[disabled]:cursor-default data-[disabled]:opacity-50"
+      >
+        <Checkbox.Indicator>
+          <Check aria-hidden className="size-3" />
+        </Checkbox.Indicator>
+      </Checkbox.Root>
+      <div className="text-sm">
+        <p id={`${id}-name`} className="font-medium">
+          {name}
+        </p>
+        <p id={`${id}-help`} className="text-muted">
+          {help}
+        </p>
+      </div>
     </div>
   );
 }

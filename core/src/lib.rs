@@ -6,6 +6,7 @@
 //! A Fila e os Concluídos são gravados a cada mudança; [`Command::Restore`] os
 //! traz de volta.
 
+mod adjust;
 mod book;
 mod converter;
 mod destination;
@@ -29,6 +30,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+pub use adjust::Adjustments;
 pub use destination::Choice;
 use destination::Destination;
 pub use error::Error;
@@ -81,6 +83,9 @@ pub enum Command {
     LoadSettings,
     /// Lembra o Formato escolhido.
     SetFormat { format: Format },
+    /// Lembra os ajustes de "Avançado". Responde com [`Event::Settings`], ou
+    /// com [`Event::Rejected`] se não der para gravar.
+    SetAdjustments { adjustments: Adjustments },
     /// Lembra o Sentido de leitura, que vale para o Livro inteiro.
     SetReadingDirection { direction: ReadingDirection },
     /// Lembra o tratamento das Páginas duplas.
@@ -327,6 +332,9 @@ impl Core {
             Command::SetDoublePages { double_pages } => {
                 on_event(self.choose(|settings| settings.double_pages = double_pages));
             }
+            Command::SetAdjustments { adjustments } => {
+                on_event(self.choose(|settings| settings.adjustments = adjustments));
+            }
             Command::SetDestination { folder } => match self.set_destination(folder) {
                 Ok(settings) => on_event(self.settings(settings)),
                 Err(error) => on_event(Event::Rejected { error }),
@@ -443,6 +451,7 @@ impl Core {
             on_event(Event::Started { id });
             let options = book::Options {
                 profile,
+                adjustments: settings.adjustments,
                 format: next.format,
                 direction: settings.reading_direction,
                 double_pages: settings.double_pages,

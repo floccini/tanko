@@ -122,20 +122,31 @@ fn progress_is_reported_until_completion() {
         events,
         [
             Event::Started { id: 1 },
+            // Duas imagens medidas para o contraste, duas Páginas e a gravação.
             Event::Progress {
                 id: 1,
                 done: 1,
-                total: 3
+                total: 5
             },
             Event::Progress {
                 id: 1,
                 done: 2,
-                total: 3
+                total: 5
             },
             Event::Progress {
                 id: 1,
                 done: 3,
-                total: 3
+                total: 5
+            },
+            Event::Progress {
+                id: 1,
+                done: 4,
+                total: 5
+            },
+            Event::Progress {
+                id: 1,
+                done: 5,
+                total: 5
             },
             Event::Completed {
                 id: 1,

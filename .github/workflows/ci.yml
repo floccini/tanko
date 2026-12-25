@@ -1,4 +1,5 @@
-# O que todo PR precisa: o app compila, o lint e os testes passam. Num sistema só,
+# O que todo PR precisa: o app compila, o lint, as regras do projeto
+# (scripts/check-rules.mjs) e os testes passam. Num sistema só,
 # o Windows, onde o app é usado. Os instaladores ficam no build.yml.
 name: CI
 
@@ -24,6 +25,8 @@ jobs:
           cache: npm
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      # Licenças, fronteiras entre os crates, textos da tela: ver scripts/check-rules.mjs.
+      - run: npm run check
       # O crate do app só compila com a interface pronta.
       - run: npm run build
       - run: cargo fmt --all --check

@@ -1,11 +1,13 @@
 import { Button } from "@base-ui/react/button";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
 import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow, errorText } from "./BookRow";
-import { execute, type CoreCommand, type CoreEvent } from "./core";
+import { execute, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
@@ -14,6 +16,7 @@ const button =
   "rounded-md px-4 py-2 text-sm font-medium cursor-pointer data-[disabled]:cursor-default data-[disabled]:opacity-50";
 const primary = `${button} bg-accent text-on-accent hover:brightness-110`;
 const quiet = `${button} border border-line bg-raised hover:border-muted`;
+const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
@@ -24,8 +27,17 @@ export function App() {
   // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
   const [saving, setSaving] = useState(false);
 
+  // Vazio até o núcleo dizer qual foi a última escolha.
+  const [format, setChosenFormat] = useState<Format | null>(null);
+  const [formatNotSaved, setFormatNotSaved] = useState(false);
+
   const receive = useCallback((event: CoreEvent) => {
-    if (event.type === "profiles") {
+    if (event.type === "settings") {
+      setChosenFormat(event.settings.format);
+      setFormatNotSaved(false);
+    } else if (event.type === "settingsNotSaved") {
+      setFormatNotSaved(true);
+    } else if (event.type === "profiles") {
       setProfiles({ list: event.profiles, selected: event.selected });
     } else if (event.type === "rejected") {
       setBroken(errorText(event.error));
@@ -61,7 +73,15 @@ export function App() {
     return () => void unlisten.then((stop) => stop());
   }, [add]);
 
-  useEffect(() => void send({ type: "listProfiles" }), [send]);
+  useEffect(() => {
+    void send({ type: "loadSettings" });
+    void send({ type: "listProfiles" });
+  }, [send]);
+
+  function chooseFormat(chosen: Format) {
+    setChosenFormat(chosen);
+    void send({ type: "setFormat", format: chosen });
+  }
 
   async function changeProfile(id: string) {
     // Mostra a escolha já; o núcleo responde com o que ficou gravado.
@@ -89,8 +109,9 @@ export function App() {
   }
 
   async function start() {
+    if (!format) return;
     setConverting(true);
-    await send({ type: "convertQueue" });
+    await send({ type: "convertQueue", format });
     setConverting(false);
   }
 
@@ -154,6 +175,38 @@ export function App() {
         {!converting && done + failed > 0 && <p>{texts.summary(done, failed)}</p>}
       </div>
 
+      {format && (
+        <div>
+          <div className="flex items-center gap-3">
+            <span id="format-label" className="text-sm font-medium">
+              {texts.formatLabel}
+            </span>
+            <RadioGroup
+              aria-labelledby="format-label"
+              aria-describedby="format-help"
+              className="flex gap-1 rounded-lg border border-line p-1"
+              value={format}
+              onValueChange={(value) => chooseFormat(value as Format)}
+              disabled={converting}
+            >
+              {formats.map((option) => (
+                <Radio.Root
+                  key={option}
+                  value={option}
+                  className="cursor-pointer rounded-md px-3 py-1 text-sm text-muted hover:text-ink data-[checked]:bg-raised data-[checked]:font-semibold data-[checked]:text-ink data-[checked]:shadow-sm data-[disabled]:cursor-default data-[disabled]:opacity-50"
+                >
+                  {texts.formats[option].name}
+                </Radio.Root>
+              ))}
+            </RadioGroup>
+          </div>
+          <p id="format-help" className="mt-1 text-sm text-muted">
+            {texts.formats[format].help}
+          </p>
+          {formatNotSaved && <p className="text-sm text-danger">{texts.formatNotSaved}</p>}
+        </div>
+      )}
+
       <footer className="flex flex-col gap-3">
         <p className="text-sm text-muted">{texts.destination}</p>
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -162,7 +215,7 @@ export function App() {
           )}
           <Button
             className={`${primary} ml-auto`}
-            disabled={pending === 0 || converting || saving}
+            disabled={!format || pending === 0 || converting || saving}
             onClick={start}
           >
             {converting ? texts.converting : texts.convert}

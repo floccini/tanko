@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Format};
 
 const FILE: &str = "configuracoes.json";
 
@@ -13,6 +13,7 @@ const FILE: &str = "configuracoes.json";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub format: Format,
     /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
     pub profile: String,
 }

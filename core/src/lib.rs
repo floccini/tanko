@@ -7,6 +7,7 @@ mod book;
 mod converter;
 mod epub;
 mod error;
+mod format;
 mod natural;
 mod page;
 mod profile;
@@ -16,14 +17,16 @@ mod source;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 
 pub use error::Error;
+pub use format::Format;
 pub use profile::Profile;
+pub use settings::Settings;
 use source::Source;
 
 /// Onde o núcleo grava.
@@ -33,7 +36,7 @@ pub struct Folders {
     pub books: PathBuf,
     /// Área de trabalho, para arquivos intermediários.
     pub work: PathBuf,
-    /// Configurações, que permanecem entre sessões.
+    /// Dados do app que ficam entre uma sessão e outra.
     pub data: PathBuf,
 }
 
@@ -52,7 +55,11 @@ pub enum Command {
     /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
     /// escolhido. A falha de um não impede os outros. Quem entrar durante a
     /// conversão fica para a próxima.
-    ConvertQueue,
+    ConvertQueue { format: Format },
+    /// Pede as configurações guardadas.
+    LoadSettings,
+    /// Lembra o Formato escolhido.
+    SetFormat { format: Format },
     /// Pede os Perfis; a resposta é [`Event::Profiles`].
     ListProfiles,
     /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
@@ -83,6 +90,9 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Preenchido quando o Livro é um EPUB.
+        #[serde(rename = "sendToKindle")]
+        send_to_kindle: Option<SendToKindle>,
     },
     Failed {
         id: BookId,
@@ -96,6 +106,40 @@ pub enum Event {
     Rejected {
         error: Error,
     },
+    Settings {
+        settings: Settings,
+    },
+    /// A escolha vale agora, mas não ficou guardada.
+    SettingsNotSaved {
+        error: Error,
+    },
+}
+
+/// Se a página do Send to Kindle aceita o EPUB gerado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendToKindle {
+    Accepted,
+    TooLarge,
+}
+
+/// Limite por arquivo da página. Em milhões de bytes, a leitura mais cautelosa
+/// de "200 MB".
+const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
+
+/// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
+/// Livro continua pronto e quem decide é a própria página.
+fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+    (format == Format::Epub).then(|| {
+        if book
+            .metadata()
+            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
+        {
+            SendToKindle::TooLarge
+        } else {
+            SendToKindle::Accepted
+        }
+    })
 }
 
 /// Os comandos podem chegar de várias threads: a Fila aceita mudanças enquanto
@@ -103,6 +147,7 @@ pub enum Event {
 pub struct Core {
     folders: Folders,
     queue: Mutex<queue::Queue>,
+    saving: Mutex<()>,
 }
 
 /// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
@@ -119,6 +164,7 @@ impl Core {
         Self {
             folders,
             queue: Mutex::default(),
+            saving: Mutex::default(),
         }
     }
 
@@ -144,7 +190,11 @@ impl Core {
                     on_event(Event::Removed { id });
                 }
             }
-            Command::ConvertQueue => self.convert_queue(&mut on_event),
+            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
+            Command::LoadSettings => on_event(Event::Settings {
+                settings: settings::load(&self.folders.data),
+            }),
+            Command::SetFormat { format } => on_event(self.set_format(format)),
             Command::ListProfiles => on_event(self.profiles()),
             Command::SelectProfile { id } => on_event(match self.select_profile(id) {
                 Ok(()) => self.profiles(),
@@ -153,7 +203,18 @@ impl Core {
         }
     }
 
-    fn convert_queue(&self, on_event: &mut dyn FnMut(Event)) {
+    fn set_format(&self, format: Format) -> Event {
+        // Uma gravação de cada vez, para uma não desfazer a outra.
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        settings.format = format;
+        match settings::save(&self.folders.data, &settings) {
+            Ok(()) => Event::Settings { settings },
+            Err(error) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
         let pending = {
             let mut queue = self.queue();
             if queue.running {
@@ -170,10 +231,14 @@ impl Core {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, profile, on_event);
+            let result = self.convert(id, &source, profile, format, on_event);
             self.queue().finish(id, result.is_ok());
             on_event(match result {
-                Ok(book) => Event::Completed { id, book },
+                Ok(book) => Event::Completed {
+                    id,
+                    send_to_kindle: send_to_kindle(&book, format),
+                    book,
+                },
                 Err(error) => Event::Failed { id, error },
             });
         }
@@ -184,6 +249,7 @@ impl Core {
         id: BookId,
         source: &Source,
         profile: &Profile,
+        format: Format,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<PathBuf, Error> {
         // Um pânico ao ler uma Fonte estranha é falha só deste Livro.
@@ -193,6 +259,7 @@ impl Core {
                 &converter::KindlingMobi,
                 source,
                 profile,
+                format,
                 &mut |done, total| on_event(Event::Progress { id, done, total }),
             )
         }))
@@ -224,6 +291,7 @@ impl Core {
         if profile::find(&id).is_none() {
             return Err(Error::UnknownProfile { name: id });
         }
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
         settings.profile = id;
         settings::save(&self.folders.data, &settings)

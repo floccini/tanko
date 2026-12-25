@@ -2,21 +2,32 @@
 
 use std::{cell::Cell, path::PathBuf, process::ExitCode};
 
-use tanko_core::{Command, Core, Event, Folders};
+use tanko_core::{Command, Core, Event, Folders, Format, SendToKindle};
 
-const USAGE: &str = "uso: tanko-cli [--perfil <id>] <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
+const USAGE: &str = "uso: tanko-cli [--mobi | --azw3 | --epub] [--perfil <id>] \
+<CBZ, ZIP, pasta ou imagem> [pasta de destino]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
-    let profile = if args.next_if(|a| a == "--perfil").is_some() {
-        let Some(id) = args.next() else {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        };
-        Some(id.to_string_lossy().into_owned())
-    } else {
-        None
-    };
+    let (mut format, mut profile) = (Format::default(), None);
+    while let Some(option) = args.next_if(|a| a.to_string_lossy().starts_with("--")) {
+        match option.to_str() {
+            Some("--mobi") => format = Format::Mobi,
+            Some("--azw3") => format = Format::Azw3,
+            Some("--epub") => format = Format::Epub,
+            Some("--perfil") => match args.next() {
+                Some(id) => profile = Some(id.to_string_lossy().into_owned()),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     let mut args = args.map(PathBuf::from);
     let (Some(source), dest, None) = (args.next(), args.next(), args.next()) else {
         eprintln!("{USAGE}");
@@ -37,12 +48,25 @@ fn main() -> ExitCode {
     let mut report = |event| match event {
         Event::Added { title, .. } => eprintln!("Convertendo {title}"),
         Event::Progress { done, total, .. } => eprintln!("{done}/{total}"),
-        Event::Completed { book, .. } => eprintln!("Pronto: {}", book.display()),
+        Event::Completed {
+            book,
+            send_to_kindle,
+            ..
+        } => {
+            eprintln!("Pronto: {}", book.display());
+            if send_to_kindle == Some(SendToKindle::TooLarge) {
+                eprintln!("Acima de 200 MB: a página do Send to Kindle vai recusar.");
+            }
+        }
         Event::Failed { error, .. } | Event::Rejected { error } => {
             eprintln!("Falhou: {error:?}");
             failed.set(true);
         }
-        Event::Started { .. } | Event::Removed { .. } | Event::Profiles { .. } => {}
+        Event::Started { .. }
+        | Event::Removed { .. }
+        | Event::Settings { .. }
+        | Event::SettingsNotSaved { .. }
+        | Event::Profiles { .. } => {}
     };
     if let Some(id) = profile {
         core.execute(Command::SelectProfile { id }, &mut report);
@@ -55,7 +79,7 @@ fn main() -> ExitCode {
             },
             &mut report,
         );
-        core.execute(Command::ConvertQueue, &mut report);
+        core.execute(Command::ConvertQueue { format }, &mut report);
     }
     let _ = std::fs::remove_dir_all(temp);
     if failed.get() {

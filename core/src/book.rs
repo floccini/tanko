@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    Error, Folders,
+    Error, Folders, Format,
     converter::Converter,
     epub::EpubWriter,
     page,
@@ -71,6 +71,7 @@ pub fn make(
     converter: &dyn Converter,
     source: &Source,
     profile: &Profile,
+    format: Format,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
     let mut pages = Pages::open(source)?;
@@ -109,9 +110,15 @@ pub fn make(
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
-    let built = work.0.join(format!("livro.{}", converter.extension()));
-    converter.convert(&epub_path, &built)?;
-    let path = publish(&built, &folders.books, &title, converter.extension())?;
+    // O EPUB é o próprio Livro; os outros Formatos saem dele.
+    let built = if format == Format::Epub {
+        epub_path
+    } else {
+        let built = work.0.join(format!("livro.{}", format.extension()));
+        converter.convert(&epub_path, &built, format == Format::Azw3)?;
+        built
+    };
+    let path = publish(&built, &folders.books, &title, format.extension())?;
     on_progress(total, total);
     Ok(path)
 }

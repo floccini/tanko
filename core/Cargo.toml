@@ -14,6 +14,7 @@ roxmltree = "0.21"
 ureq = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 7z e CB7 (Apache-2.0). Sem AES: arquivo com senha é recusado.
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
 tempfile = "3"

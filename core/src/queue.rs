@@ -1,12 +1,15 @@
 //! A Fila, na ordem em que os Livros entraram, e os Concluídos, na ordem em que
 //! ficaram prontos.
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BookId, Details, Error, Format, Info, SendToKindle, natural,
+    BookId, Details, Error, Format, Info, SendToKindle, destination, natural,
     source::{self, Source},
 };
 
@@ -122,8 +125,8 @@ impl Entry {
 pub struct Queue {
     entries: Vec<Entry>,
     last_id: BookId,
-    /// O Livro sendo convertido agora.
-    current: Option<BookId>,
+    /// Os Livros sendo convertidos agora.
+    current: HashSet<BookId>,
     /// A conversão em andamento: os Livros que ainda faltam.
     run: Option<VecDeque<Job>>,
 }
@@ -137,7 +140,15 @@ struct Job {
     skip_corrupt: bool,
 }
 
-/// O próximo Livro a converter.
+/// O que a conversão pode fazer agora.
+pub enum Pick {
+    Book(BookId, Source),
+    /// Há pedidos ou Livros em andamento, mas nenhum pode começar agora.
+    Wait,
+    Over,
+}
+
+/// O Livro que vai ser convertido.
 pub struct Next {
     pub id: BookId,
     pub source: Source,
@@ -185,7 +196,7 @@ impl Queue {
 
     /// O Livro sendo convertido não sai.
     pub fn remove(&mut self, id: BookId) -> bool {
-        if self.current == Some(id) {
+        if self.current.contains(&id) {
             return false;
         }
         let before = self.entries.len();
@@ -206,7 +217,7 @@ impl Queue {
     pub fn locate(&mut self, id: BookId, source: &Source, details: Details) -> Option<Located> {
         // Uma Junção com uma Fonte sumida é desfeita antes de localizá-la.
         let joined = matches!(self.get(id)?.source, Source::Joined(_));
-        if self.current == Some(id) || joined {
+        if self.current.contains(&id) || joined {
             return None;
         }
         let other = self.waiting(source).is_some_and(|other| other != id);
@@ -231,7 +242,7 @@ impl Queue {
     /// ela substituiu. Com menos de dois, nada muda.
     pub fn join(&mut self, ids: &[BookId]) -> Option<(Entry, Vec<BookId>)> {
         let joins =
-            |e: &Entry| ids.contains(&e.id) && e.book.is_none() && self.current != Some(e.id);
+            |e: &Entry| ids.contains(&e.id) && e.book.is_none() && !self.current.contains(&e.id);
         let at = self.entries.iter().position(joins)?;
         let mut chosen: Vec<&Entry> = self.entries.iter().filter(|e| joins(e)).collect();
         if chosen.len() < 2 {
@@ -263,7 +274,7 @@ impl Queue {
 
     /// Devolve os Livros de uma Junção que espera para o lugar dela.
     pub fn unjoin(&mut self, id: BookId) -> Option<Vec<Entry>> {
-        if self.current == Some(id) {
+        if self.current.contains(&id) {
             return None;
         }
         let at = self
@@ -295,7 +306,7 @@ impl Queue {
     /// Muda um Livro que espera. Os prontos e o que está sendo convertido não
     /// mudam mais.
     pub fn correct(&mut self, id: BookId, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
-        if self.current == Some(id) {
+        if self.current.contains(&id) {
             return None;
         }
         let entry = self
@@ -308,7 +319,7 @@ impl Queue {
 
     /// Se o Livro espera na Fila, inclusive depois de falhar.
     pub fn is_pending(&self, id: BookId) -> bool {
-        self.current != Some(id) && self.entries.iter().any(|e| e.id == id && e.book.is_none())
+        !self.current.contains(&id) && self.entries.iter().any(|e| e.id == id && e.book.is_none())
     }
 
     /// Abre uma conversão com o que ainda não ficou pronto: tudo, ou só os
@@ -352,37 +363,60 @@ impl Queue {
         false
     }
 
-    /// Começa o próximo Livro, pulando os que saíram da Fila. Sem mais nenhum,
-    /// encerra a conversão.
-    pub fn next(&mut self) -> Option<Next> {
-        while let Some(job) = self.run.as_mut().and_then(VecDeque::pop_front) {
-            let waiting = self
-                .entries
-                .iter_mut()
-                .find(|e| e.id == job.id && e.book.is_none());
-            if let Some(entry) = waiting {
-                entry.error = None;
-                let next = Next {
-                    id: job.id,
-                    source: entry.source.clone(),
-                    details: entry.details.clone(),
-                    cover: entry.cover.clone(),
-                    external_cover: entry.external_cover().map(str::to_string),
-                    format: job.format,
-                    skip_corrupt: job.skip_corrupt,
-                };
-                self.current = Some(job.id);
-                return Some(next);
+    /// O próximo Livro que pode começar. Os que `held` segura ficam para
+    /// depois, assim como os que dariam o mesmo arquivo de um em andamento:
+    /// juntos, um não veria o arquivo do outro. `busy` são os que ainda não
+    /// avisaram que acabaram; sem eles nem pedidos, a conversão se encerra.
+    pub fn candidate(&mut self, held: impl Fn(BookId) -> bool, busy: &[BookId]) -> Pick {
+        let Some(run) = &mut self.run else {
+            return Pick::Over;
+        };
+        // Saem os pedidos de quem não está mais na Fila.
+        run.retain(|job| {
+            self.entries
+                .iter()
+                .any(|e| e.id == job.id && e.book.is_none())
+        });
+        if run.is_empty() && busy.is_empty() {
+            self.run = None;
+            return Pick::Over;
+        }
+        let entry = |id| self.entries.iter().find(|e| e.id == id);
+        // Sem maiúsculas: no Windows são o mesmo arquivo.
+        let name = |e: &Entry| destination::file_name(&e.details.name()).to_lowercase();
+        let mut taken: HashSet<String> =
+            busy.iter().filter_map(|&id| entry(id)).map(name).collect();
+        for job in run.iter() {
+            let Some(entry) = entry(job.id) else { continue };
+            // Quem fica para depois guarda o nome, para sair antes do xará.
+            if taken.insert(name(entry)) && !held(job.id) {
+                return Pick::Book(job.id, entry.source.clone());
             }
         }
-        self.run = None;
-        None
+        Pick::Wait
     }
 
-    /// O Livro que [`Self::next`] vai começar.
-    pub fn upcoming(&self) -> Option<BookId> {
-        let jobs = self.run.as_ref()?.iter();
-        jobs.map(|job| job.id).find(|&id| self.is_pending(id))
+    /// Começa o Livro que [`Self::candidate`] indicou. `None` se ele saiu da
+    /// Fila nesse meio-tempo.
+    pub fn start(&mut self, id: BookId) -> Option<Next> {
+        let run = self.run.as_mut()?;
+        let at = run.iter().position(|job| job.id == id)?;
+        let job = run.remove(at)?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id && e.book.is_none())?;
+        entry.error = None;
+        self.current.insert(id);
+        Some(Next {
+            id,
+            source: entry.source.clone(),
+            details: entry.details.clone(),
+            cover: entry.cover.clone(),
+            external_cover: entry.external_cover().map(str::to_string),
+            format: job.format,
+            skip_corrupt: job.skip_corrupt,
+        })
     }
 
     pub fn is_running(&self) -> bool {
@@ -390,7 +424,7 @@ impl Queue {
     }
 
     pub fn finish(&mut self, id: BookId, result: &Result<Option<Done>, Error>) {
-        self.current = None;
+        self.current.remove(&id);
         if let Some(at) = self.entries.iter().position(|e| e.id == id) {
             let entry = &mut self.entries[at];
             // Pulado não fica pronto nem falha: continua esperando.
@@ -410,7 +444,7 @@ impl Queue {
 
     /// Abandona a conversão no meio.
     pub fn abort(&mut self) {
-        self.current = None;
+        self.current.clear();
         self.run = None;
     }
 }

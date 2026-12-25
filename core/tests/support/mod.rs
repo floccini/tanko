@@ -159,13 +159,16 @@ impl Sandbox {
         path
     }
 
-    /// Um núcleo novo, como o de quem acabou de abrir o app.
+    /// Um núcleo novo, como o de quem acabou de abrir o app. Converte um Livro
+    /// de cada vez, para os eventos saírem em ordem em qualquer máquina; o
+    /// paralelo é testado em `parallel.rs`.
     pub fn core(&self) -> Core {
         Core::new(Folders {
             books: self.books(),
             work: self.work(),
             data: self.data(),
         })
+        .with_parallel_books(1)
     }
 
     /// Cada chamada usa um núcleo novo, como o app ao ser reaberto.

@@ -185,8 +185,8 @@ pub fn make(
                 if let Some(chapter) = pages.chapter(page)
                     && chapters.insert(chapter.clone())
                 {
-                    chapter.hash(&mut hash);
-                    epub.chapter(&chapter);
+                    chapter.1.hash(&mut hash);
+                    epub.chapter(&chapter.1);
                 }
                 for page::Page {
                     jpeg,

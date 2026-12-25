@@ -81,6 +81,17 @@ pub enum Command {
     /// Escolhe a imagem da Capa, pela chave dada em [`Event::Images`]; `None`
     /// volta à primeira. Responde com [`Event::Edited`].
     SetCover { id: BookId, image: Option<String> },
+    /// Faz a Junção de dois ou mais Livros que esperam na Fila: um só Livro,
+    /// com cada Fonte como Capítulo, em ordem natural dos nomes. Juntar uma
+    /// Junção acrescenta as Fontes dela. Responde com [`Event::Joined`].
+    Join { ids: Vec<BookId> },
+    /// Muda a ordem das Fontes de uma Junção, dadas pelo `id` de
+    /// [`Part`]. A lista precisa ter todas, uma vez cada. Responde com
+    /// [`Event::Edited`].
+    Reorder { id: BookId, parts: Vec<BookId> },
+    /// Desfaz uma Junção que ainda não foi convertida: os Livros voltam como
+    /// eram. Responde com [`Event::Unjoined`].
+    Unjoin { id: BookId },
     /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
     ListImages { id: BookId },
     /// Pede a miniatura de uma imagem como ela ficaria de Capa; sem `image`, a
@@ -147,7 +158,21 @@ pub enum Event {
         #[serde(flatten)]
         info: Info,
     },
-    /// Os dados ou a Capa de um Livro mudaram.
+    /// Vários Livros viraram um, que fica no lugar do primeiro deles.
+    Joined {
+        id: BookId,
+        /// Os Livros que deixaram de existir.
+        replaces: Vec<BookId>,
+        source: PathBuf,
+        #[serde(flatten)]
+        info: Info,
+    },
+    /// A Junção `id` foi desfeita; os Livros entram no lugar dela.
+    Unjoined {
+        id: BookId,
+        books: Vec<Restored>,
+    },
+    /// Os dados, a Capa ou a ordem de um Livro mudaram.
     Edited {
         id: BookId,
         #[serde(flatten)]
@@ -242,6 +267,25 @@ pub struct Info {
     pub name: String,
     /// A chave da imagem escolhida para a Capa; `None` é a primeira.
     pub cover: Option<String>,
+    /// As Fontes reunidas, em ordem; vazio quando o Livro não é uma Junção.
+    pub parts: Vec<Part>,
+}
+
+/// Uma Fonte de uma Junção.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Part {
+    pub id: BookId,
+    pub name: String,
+    pub source: PathBuf,
+}
+
+/// Um Livro que voltou à Fila quando uma Junção foi desfeita.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restored {
+    pub id: BookId,
+    pub source: PathBuf,
+    #[serde(flatten)]
+    pub info: Info,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -381,6 +425,22 @@ impl Core {
             Command::SetCover { id, image } => {
                 self.correct(id, &mut on_event, |entry| entry.cover = image);
             }
+            Command::Join { ids } => {
+                let (joined, saved) = self.change(|queue| queue.join(&ids));
+                if let Some((entry, replaces)) = joined {
+                    on_event(Event::Joined {
+                        id: entry.id,
+                        replaces,
+                        source: entry.source.path().to_path_buf(),
+                        info: entry.info(),
+                    });
+                }
+                report(saved, &mut on_event);
+            }
+            Command::Reorder { id, parts } => {
+                self.correct(id, &mut on_event, |entry| entry.reorder(&parts));
+            }
+            Command::Unjoin { id } => self.unjoin(id, &mut on_event),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::Thumbnail { id, image } => self.thumbnail(id, image, &mut on_event),
             Command::ConvertQueue { format } => {
@@ -451,6 +511,29 @@ impl Core {
         report(saved, on_event);
     }
 
+    fn unjoin(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
+        let (entries, saved) = self.change(|queue| queue.unjoin(id));
+        if let Some(entries) = entries {
+            let books = entries.iter().map(|entry| Restored {
+                id: entry.id,
+                source: entry.source.path().to_path_buf(),
+                info: entry.info(),
+            });
+            on_event(Event::Unjoined {
+                id,
+                books: books.collect(),
+            });
+            // Agora dá para dizer qual Fonte sumiu e localizá-la.
+            for entry in entries.iter().filter(|e| !e.source.exists()) {
+                on_event(Event::Failed {
+                    id: entry.id,
+                    error: Error::SourceNotFound,
+                });
+            }
+        }
+        report(saved, on_event);
+    }
+
     fn list_images(&self, id: BookId, on_event: &mut dyn FnMut(Event)) {
         let Some(source) = self.queue().get(id).map(|e| e.source.clone()) else {
             return;
@@ -461,10 +544,7 @@ impl Core {
                 images: (0..pages.len())
                     .map(|i| {
                         let (key, name) = pages.key(i);
-                        ImageRef {
-                            key,
-                            name: name.to_string(),
-                        }
+                        ImageRef { key, name }
                     })
                     .collect(),
             },

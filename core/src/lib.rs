@@ -438,8 +438,8 @@ pub struct Core {
     question: Mutex<Question>,
     answered: Condvar,
     saving: Mutex<()>,
-    /// Uma estimativa de cada vez, para uma Fila grande não ocupar a máquina.
-    estimating: Mutex<()>,
+    /// Quem está estimando e quem espera a vez.
+    estimating: parallel::Turns,
     /// As estimativas já feitas nesta sessão, para o aviso voltar na hora.
     estimates: Mutex<Vec<(EstimateKey, u64)>>,
     /// Sem isto, o núcleo não sai para a internet.
@@ -563,7 +563,7 @@ impl Core {
             question: Mutex::default(),
             answered: Condvar::new(),
             saving: Mutex::default(),
-            estimating: Mutex::default(),
+            estimating: parallel::Turns::default(),
             estimates: Mutex::default(),
             web: None,
             searching: Mutex::default(),
@@ -1019,10 +1019,8 @@ impl Core {
         // Sem esperar a vez: quem já tem resposta não fica atrás das outras.
         let mut bytes = self.estimated(&key);
         if bytes.is_none() {
-            let _one = self
-                .estimating
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let size = parallel::size(&key.source);
+            let _turn = self.estimating.wait(size, self.parallel);
             // O mesmo pedido pode ter sido respondido enquanto este esperava.
             bytes = self.estimated(&key);
             if bytes.is_none() {

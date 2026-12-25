@@ -7,7 +7,7 @@ Conversão de mangás e HQs, feitos de imagens, em livros prontos para ler no Ki
 ### Conteúdo
 
 **Fonte**:
-Um arquivo ou pasta de imagens que o usuário entrega ao app. Nunca é modificada.
+Um arquivo ou pasta de imagens que o usuário entrega ao app. Nunca é modificada. Uma pasta que guarda CBZ ou ZIP não é uma Fonte: cada arquivo dentro dela é.
 _Avoid_: Input, original, arquivo de entrada
 
 **Livro**:

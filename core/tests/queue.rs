@@ -190,3 +190,58 @@ fn only_the_chosen_books_are_converted_and_the_others_keep_waiting() {
     assert_eq!(Sandbox::files_in(&sandbox.books()), ["a.mobi", "c.mobi"]);
     assert_eq!(started(&convert_queue(&core)), [2]);
 }
+
+fn names(events: &[Event]) -> Vec<String> {
+    added(events).into_iter().map(|(_, name)| name).collect()
+}
+
+#[test]
+fn a_folder_of_archives_becomes_one_book_per_archive_in_natural_order() {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir(sandbox.dir.path().join("Obra")).unwrap();
+    book(&sandbox, "Obra/Obra 10.cbz");
+    book(&sandbox, "Obra/Obra 2.zip");
+    book(&sandbox, "Obra/Obra 1.CBZ");
+    // O que acompanha os arquivos sem ser Livro de ninguém.
+    sandbox.file("Obra/cover.jpg", &jpeg(20));
+    sandbox.file("Obra/details.json", b"{}");
+    sandbox.file("Obra/.oculto.cbz", b"lixo");
+    let core = sandbox.core();
+
+    let events = add(&core, &[&sandbox.dir.path().join("Obra")]);
+
+    assert_eq!(names(&events), ["Obra 1", "Obra 2", "Obra 10"]);
+    convert_queue(&core);
+    assert_eq!(
+        Sandbox::files_in(&sandbox.books()),
+        ["Obra 1.mobi", "Obra 10.mobi", "Obra 2.mobi"]
+    );
+}
+
+#[test]
+fn inside_a_folder_of_archives_each_image_folder_and_the_loose_images_are_books() {
+    let sandbox = Sandbox::new();
+    sandbox.file("Obra/Extra/1.jpg", &jpeg(1));
+    sandbox.file("Obra/01.jpg", &jpeg(2));
+    sandbox.file("Obra/02.jpg", &jpeg(3));
+    sandbox.file("Obra/Vazia/notas.txt", b"");
+    std::fs::create_dir(sandbox.dir.path().join("Obra/Volume 1")).unwrap();
+    book(&sandbox, "Obra/Volume 1/Cap 1.cbz");
+
+    let events = add(&sandbox.core(), &[&sandbox.dir.path().join("Obra")]);
+
+    // As imagens soltas levam o nome da pasta onde estão.
+    assert_eq!(names(&events), ["Obra", "Extra", "Cap 1"]);
+}
+
+#[test]
+fn a_folder_without_archives_is_still_a_single_book() {
+    let sandbox = Sandbox::new();
+    sandbox.file("Obra/Cap 1/1.jpg", &jpeg(1));
+    sandbox.file("Obra/Cap 2/1.jpg", &jpeg(2));
+    sandbox.file("Obra/cover.jpg", &jpeg(3));
+
+    let events = add(&sandbox.core(), &[&sandbox.dir.path().join("Obra")]);
+
+    assert_eq!(names(&events), ["Obra"]);
+}

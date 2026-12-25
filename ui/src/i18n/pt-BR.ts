@@ -112,6 +112,7 @@ export const texts = {
     select: (name: string) => `Selecionar “${name}”`,
     button: (count: number) => `Juntar ${count} Livros`,
     selectAll: "Selecionar todos",
+    remove: (count: number) => `Remover ${count} da Fila`,
     convert: (count: number) => (count === 1 ? "Converter 1 Livro" : `Converter ${count} Livros`),
     hint: "Marque dois ou mais Livros para juntar em um só.",
     label: (count: number) => `Junção de ${count} Fontes`,

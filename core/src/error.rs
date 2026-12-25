@@ -34,6 +34,9 @@ pub enum Error {
     Converter {
         detail: String,
     },
+    UnknownProfile {
+        name: String,
+    },
 }
 
 impl Error {

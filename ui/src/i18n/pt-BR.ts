@@ -52,6 +52,9 @@ export const texts = {
     skip: "Pular",
     keepBoth: "Manter os dois",
   },
+  profile: "Perfil",
+  untested: "não testado",
+  untestedHint: "Este Perfil ainda não foi conferido no aparelho.",
   convert: "Converter",
   converting: "Convertendo…",
   errors: {
@@ -73,6 +76,7 @@ export const texts = {
     diskFull: () => "O disco está cheio. Libere espaço e tente de novo.",
     write: () => "Não consegui gravar o arquivo.",
     converter: () => "O conversor falhou ao gerar o Livro.",
+    unknownProfile: () => "Este Perfil não existe mais. Escolha outro.",
     unexpected: () => "Algo deu errado na conversão.",
   },
   detail: "Detalhe técnico",

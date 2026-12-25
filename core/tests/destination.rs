@@ -214,7 +214,8 @@ fn choosing_a_format_and_a_folder_keeps_both_and_asks_per_format() {
             folder: chosen.clone(),
             settings: Settings {
                 format: epub,
-                destination: Some(chosen.clone())
+                destination: Some(chosen.clone()),
+                ..Settings::default()
             }
         }]
     );

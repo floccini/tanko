@@ -19,6 +19,8 @@ pub struct Settings {
     pub format: Format,
     /// Pasta de destino escolhida; `None` é a pasta padrão.
     pub destination: Option<PathBuf>,
+    /// Identificador do Perfil. Vazio ou desconhecido vale como o padrão.
+    pub profile: String,
 }
 
 /// Um arquivo ausente ou ilegível não impede o uso: valem os padrões.

@@ -10,6 +10,8 @@ mod epub;
 mod error;
 mod format;
 mod natural;
+mod page;
+mod profile;
 mod queue;
 mod settings;
 mod source;
@@ -26,6 +28,7 @@ pub use destination::Choice;
 use destination::Destination;
 pub use error::Error;
 pub use format::Format;
+pub use profile::Profile;
 pub use settings::Settings;
 use source::Source;
 
@@ -52,8 +55,9 @@ pub enum Command {
     Add { sources: Vec<PathBuf> },
     /// Tira um Livro da Fila. Não vale para o que está sendo convertido.
     Remove { id: BookId },
-    /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
-    /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
+    /// Converte os Livros que esperam na Fila, um de cada vez, com o Perfil
+    /// escolhido. A falha de um não impede os outros. Quem entrar durante a
+    /// conversão fica para a próxima.
     ConvertQueue { format: Format },
     /// Pede as configurações; a resposta é [`Event::Settings`].
     LoadSettings,
@@ -70,6 +74,10 @@ pub enum Command {
         choice: Choice,
         apply_to_all: bool,
     },
+    /// Pede os Perfis; a resposta é [`Event::Profiles`].
+    ListProfiles,
+    /// Escolhe o Perfil, que fica lembrado. Responde com [`Event::Profiles`].
+    SelectProfile { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,6 +123,14 @@ pub enum Event {
     Skipped {
         id: BookId,
     },
+    Profiles {
+        profiles: Vec<Profile>,
+        selected: String,
+    },
+    /// Um comando que não é de um Livro não pôde ser cumprido.
+    Rejected {
+        error: Error,
+    },
     Settings {
         settings: Settings,
         /// A pasta onde os Livros são gravados: a escolhida ou a padrão.
@@ -122,10 +138,6 @@ pub enum Event {
     },
     /// A escolha do Formato vale agora, mas não ficou guardada.
     SettingsNotSaved {
-        error: Error,
-    },
-    /// Um comando que não é sobre um Livro falhou.
-    Rejected {
         error: Error,
     },
 }
@@ -235,6 +247,11 @@ impl Core {
                     self.answered.notify_all();
                 }
             }
+            Command::ListProfiles => on_event(self.profiles()),
+            Command::SelectProfile { id } => on_event(match self.select_profile(id) {
+                Ok(()) => self.profiles(),
+                Err(error) => Event::Rejected { error },
+            }),
         }
     }
 
@@ -259,6 +276,8 @@ impl Core {
             queue.pending()
         };
         let _run = Run(self);
+        // Um só Perfil para a Fila inteira.
+        let profile = self.selected_profile();
         // Lida uma vez: mudar a pasta no meio não divide a conversão.
         let destination = self.destination();
         let mut for_all = None;
@@ -267,7 +286,15 @@ impl Core {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, format, &destination, &mut for_all, on_event);
+            let result = self.convert(
+                id,
+                &source,
+                profile,
+                format,
+                &destination,
+                &mut for_all,
+                on_event,
+            );
             self.queue().finish(id, matches!(result, Ok(Some(_))));
             on_event(match result {
                 Ok(Some(book)) => Event::Completed {
@@ -281,10 +308,12 @@ impl Core {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // um só chamador, e cada um é de um tipo
     fn convert(
         &self,
         id: BookId,
         source: &Source,
+        profile: &Profile,
         format: Format,
         destination: &Destination,
         for_all: &mut Option<Choice>,
@@ -299,6 +328,7 @@ impl Core {
                 &converter::KindlingMobi,
                 destination,
                 source,
+                profile,
                 format,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
@@ -378,5 +408,27 @@ impl Core {
     fn queue(&self) -> MutexGuard<'_, queue::Queue> {
         // A trava nunca cobre código que pode falhar no meio de uma mudança.
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Um Perfil que deixou de existir vale como o padrão.
+    fn selected_profile(&self) -> &'static Profile {
+        profile::find(&settings::load(&self.folders.data).profile).unwrap_or_else(profile::default)
+    }
+
+    fn profiles(&self) -> Event {
+        Event::Profiles {
+            profiles: profile::PROFILES.to_vec(),
+            selected: self.selected_profile().id.into(),
+        }
+    }
+
+    fn select_profile(&self, id: String) -> Result<(), Error> {
+        if profile::find(&id).is_none() {
+            return Err(Error::UnknownProfile { name: id });
+        }
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        settings.profile = id;
+        settings::save(&self.folders.data, &settings)
     }
 }

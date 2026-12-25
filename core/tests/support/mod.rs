@@ -121,6 +121,7 @@ impl Sandbox {
         path
     }
 
+    /// Um núcleo novo, como o de quem acabou de abrir o app.
     pub fn core(&self) -> Core {
         Core::new(Folders {
             books: self.books(),
@@ -151,6 +152,17 @@ impl Sandbox {
         let core = self.core();
         add(&core, paths);
         convert_queue(&core)
+    }
+
+    pub fn select(&self, profile: &str) -> Vec<Event> {
+        self.execute(Command::SelectProfile { id: profile.into() })
+    }
+
+    /// Um ambiente em que as imagens entram como são.
+    pub fn original() -> Self {
+        let sandbox = Self::new();
+        sandbox.select("original");
+        sandbox
     }
 
     /// Grava um arquivo solto, criando as pastas do caminho.

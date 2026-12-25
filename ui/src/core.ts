@@ -4,8 +4,17 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type CoreError =
   | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
-  | { kind: "unsupportedImage" | "corruptImage"; name: string }
+  | { kind: "unsupportedImage" | "corruptImage" | "unknownProfile"; name: string }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
+
+export type Profile = {
+  id: string;
+  name: string;
+  /** Largura e altura; `null` no Perfil "Original". */
+  screen: [number, number] | null;
+  color: boolean;
+  tested: boolean;
+};
 
 export type Format = "mobi" | "azw3" | "epub";
 
@@ -18,11 +27,13 @@ export type CoreCommand =
   | { type: "loadSettings" }
   | { type: "setFormat"; format: Format }
   | { type: "setDestination"; folder: string | null }
-  | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean };
+  | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
+  | { type: "listProfiles" }
+  | { type: "selectProfile"; id: string };
 
 export type Choice = "replace" | "skip" | "keepBoth";
 
-/** Os eventos de um Livro da Fila. */
+/** Os eventos de um Livro na Fila. */
 export type BookEvent =
   | { type: "added"; id: number; source: string; title: string }
   | { type: "removed" | "started"; id: number }
@@ -36,6 +47,7 @@ export type CoreEvent =
   | { type: "conflict"; id: number; book: string }
   | { type: "settings"; settings: { format: Format; destination: string | null }; folder: string }
   | { type: "settingsNotSaved"; error: CoreError }
+  | { type: "profiles"; profiles: Profile[]; selected: string }
   | { type: "rejected"; error: CoreError };
 
 export const openSendToKindle = () => invoke<void>("open_send_to_kindle");

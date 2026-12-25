@@ -10,6 +10,7 @@ import { BookRow } from "./BookRow";
 import { ConflictDialog } from "./ConflictDialog";
 import { execute, type Choice, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { errorText } from "./errors";
+import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
 import { primary, quiet } from "./styles";
@@ -21,6 +22,10 @@ export function App() {
   const [converting, setConverting] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  // Converter espera a escolha ser gravada, para não sair no Perfil anterior.
+  const [saving, setSaving] = useState(false);
+
   // Vazio até o núcleo dizer qual foi a última escolha.
   const [format, setChosenFormat] = useState<Format | null>(null);
   const [formatNotSaved, setFormatNotSaved] = useState(false);
@@ -40,6 +45,9 @@ export function App() {
         break;
       case "settingsNotSaved":
         setFormatNotSaved(true);
+        break;
+      case "profiles":
+        setProfiles({ list: event.profiles, selected: event.selected });
         break;
       case "rejected":
         setBroken(errorText(event.error));
@@ -78,11 +86,20 @@ export function App() {
 
   useEffect(() => {
     void send({ type: "loadSettings" });
+    void send({ type: "listProfiles" });
   }, [send]);
 
   function chooseFormat(chosen: Format) {
     setChosenFormat(chosen);
     void send({ type: "setFormat", format: chosen });
+  }
+
+  async function changeProfile(id: string) {
+    // Mostra a escolha já; o núcleo responde com o que ficou gravado.
+    setProfiles((current) => current && { ...current, selected: id });
+    setSaving(true);
+    await send({ type: "selectProfile", id });
+    setSaving(false);
   }
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
@@ -234,13 +251,18 @@ export function App() {
             </Button>
           </div>
         )}
-        <Button
-          className={`${primary} self-end`}
-          disabled={!format || pending === 0 || converting}
-          onClick={start}
-        >
-          {converting ? texts.converting : texts.convert}
-        </Button>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          {profiles && (
+            <ProfileSelect profiles={profiles} disabled={converting} onChange={changeProfile} />
+          )}
+          <Button
+            className={`${primary} ml-auto`}
+            disabled={!format || pending === 0 || converting || saving}
+            onClick={start}
+          >
+            {converting ? texts.converting : texts.convert}
+          </Button>
+        </div>
       </footer>
       {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>

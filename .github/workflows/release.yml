@@ -67,5 +67,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq minisign
           node .github/scripts/latest-json.mjs pacotes "$VERSAO" "$GITHUB_REF_NAME" > latest.json
           arquivos+=(latest.json)
+          # O texto da versão, se houver; senão o GitHub lista os PRs.
+          notas=(--generate-notes)
+          texto="docs/releases/$GITHUB_REF_NAME.md"
+          if [[ -f "$texto" ]]; then notas=(--notes-file "$texto"); fi
           gh release create "$GITHUB_REF_NAME" "${arquivos[@]}" \
-            --verify-tag --title "Tankō $VERSAO" --generate-notes "${previa[@]}"
+            --verify-tag --title "Tankō $VERSAO" "${notas[@]}" "${previa[@]}"

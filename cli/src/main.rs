@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, path::PathBuf, process::ExitCode};
 
-use tanko_core::{Choice, Command, Core, Event, Folders, Format, SendToKindle};
+use tanko_core::{Choice, Command, Core, Event, Folders, Format, Internet, SendToKindle};
 
 const USAGE: &str = "uso: tanko-cli [--mobi | --azw3 | --epub] [--perfil <id>] \
 <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
@@ -43,7 +43,8 @@ fn main() -> ExitCode {
         books,
         work: temp.join("trabalho"),
         data: temp.join("dados"),
-    });
+    })
+    .with_web(Internet);
     let failed = Cell::new(false);
     let mut report = |event| match event {
         Event::Added { info, .. } => eprintln!("Convertendo {}", info.name),

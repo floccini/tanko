@@ -31,7 +31,9 @@ export function EditPanel({ book, version, onSave, onClose }: Props) {
   const [title, setTitle] = useState(book.title);
   const [series, setSeries] = useState(book.series);
   const [volume, setVolume] = useState(book.volume?.toString() ?? "");
-  const [author, setAuthor] = useState(book.author);
+  // `undefined` enquanto não for digitado: a busca pode preenchê-lo com o painel aberto.
+  const [typedAuthor, setAuthor] = useState<string>();
+  const author = typedAuthor ?? book.author;
   const [cover, setCover] = useState(book.cover);
   // `null` é uma Fonte que não pôde ser lida.
   const [images, setImages] = useState<ImageRef[] | null>();

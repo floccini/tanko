@@ -58,6 +58,10 @@ export const texts = {
       help: "De leve e igual no Livro inteiro, para scans lavados.",
     },
   },
+  authorSearch: {
+    name: "Procurar o autor na internet",
+    help: "Quando o arquivo não diz o autor, envia só o nome da série ao AniList.",
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",

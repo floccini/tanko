@@ -444,6 +444,12 @@ export function App() {
                 onAdjustments={(adjustments: Adjustments) =>
                   void changeChoices({ type: "setAdjustments", adjustments }, { adjustments })
                 }
+                onAuthorSearch={(enabled) =>
+                  void changeChoices(
+                    { type: "setAuthorSearch", enabled },
+                    { skipAuthorSearch: !enabled },
+                  )
+                }
                 onDoublePages={(doublePages) =>
                   void changeChoices({ type: "setDoublePages", doublePages }, { doublePages })
                 }

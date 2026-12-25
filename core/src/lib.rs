@@ -7,6 +7,7 @@
 //! traz de volta.
 
 mod adjust;
+mod author;
 mod book;
 mod converter;
 mod destination;
@@ -24,6 +25,7 @@ mod source;
 mod store;
 
 use std::{
+    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, PoisonError},
@@ -33,6 +35,7 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 
 pub use adjust::Adjustments;
+pub use author::{Internet, Web};
 pub use destination::Choice;
 use destination::Destination;
 pub use error::Error;
@@ -120,6 +123,9 @@ pub enum Command {
     /// Lembra o tratamento das Páginas duplas.
     #[serde(rename_all = "camelCase")]
     SetDoublePages { double_pages: DoublePages },
+    /// Liga ou desliga a busca do autor na internet. Ligada, ela vale para os
+    /// Livros que entram sem autor, e responde com [`Event::Edited`].
+    SetAuthorSearch { enabled: bool },
     /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
     /// Vale a partir da próxima conversão.
     SetDestination { folder: Option<PathBuf> },
@@ -339,6 +345,8 @@ pub struct Core {
     question: Mutex<Question>,
     answered: Condvar,
     saving: Mutex<()>,
+    /// Sem isto, o núcleo não sai para a internet.
+    web: Option<Box<dyn Web>>,
 }
 
 /// Libera a Fila se a conversão for interrompida por um pânico.
@@ -364,6 +372,51 @@ impl Core {
             question: Mutex::default(),
             answered: Condvar::new(),
             saving: Mutex::default(),
+            web: None,
+        }
+    }
+
+    /// Deixa o núcleo procurar na internet o autor que o arquivo não diz.
+    pub fn with_web(mut self, web: impl Web + 'static) -> Self {
+        self.web = Some(Box::new(web));
+        self
+    }
+
+    /// Completa o autor dos Livros que esperam sem ele. Um nome só é procurado
+    /// uma vez, e a primeira falta de resposta encerra a busca.
+    fn find_authors(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        let Some(web) = &self.web else { return };
+        if settings::load(&self.folders.data).skip_author_search {
+            return;
+        }
+        let mut found = HashMap::new();
+        for &id in ids {
+            let wanted = |entry: &queue::Entry| !entry.edited && entry.details.author.is_empty();
+            let Some(name) = self
+                .queue()
+                .get(id)
+                .filter(|entry| entry.book.is_none() && wanted(entry))
+                .and_then(|entry| author::search_name(&entry.details))
+            else {
+                continue;
+            };
+            if !found.contains_key(&name) {
+                let Ok(answer) = author::find(web.as_ref(), &name) else {
+                    return;
+                };
+                found.insert(name.clone(), answer);
+            }
+            let Some(author) = found[&name].clone() else {
+                continue;
+            };
+            // O usuário pode ter mexido no Livro enquanto a resposta vinha.
+            self.correct_if(id, on_event, |entry| {
+                let empty = wanted(entry);
+                if empty {
+                    entry.details.author = author;
+                }
+                empty
+            });
         }
     }
 
@@ -372,6 +425,7 @@ impl Core {
         match command {
             Command::Restore => self.restore(&mut on_event),
             Command::Add { mut sources } => {
+                let mut added = Vec::new();
                 sources.sort_by(|a, b| {
                     natural::compare_paths(&a.to_string_lossy(), &b.to_string_lossy())
                 });
@@ -379,6 +433,7 @@ impl Core {
                     // Fora da trava: ler a Fonte pode demorar.
                     let details = Details::read(&source);
                     let (entry, saved) = self.change(|queue| queue.add(&source, details));
+                    added.push(entry.id);
                     on_event(Event::Added {
                         id: entry.id,
                         source: entry.source.path().to_path_buf(),
@@ -386,6 +441,8 @@ impl Core {
                     });
                     report(saved, &mut on_event);
                 }
+                // Depois de todos aparecerem: a internet pode demorar.
+                self.find_authors(&added, &mut on_event);
             }
             Command::Remove { id } => {
                 let (removed, saved) = self.change(|queue| queue.remove(id));
@@ -417,6 +474,7 @@ impl Core {
                     None => {}
                 }
                 report(saved, &mut on_event);
+                self.find_authors(&[id], &mut on_event);
             }
             Command::Edit { id, details } => self.correct(id, &mut on_event, |entry| {
                 entry.details = details.cleaned(&entry.source);
@@ -471,6 +529,9 @@ impl Core {
             Command::SetAdjustments { adjustments } => {
                 on_event(self.choose(|settings| settings.adjustments = adjustments));
             }
+            Command::SetAuthorSearch { enabled } => {
+                on_event(self.choose(|settings| settings.skip_author_search = !enabled));
+            }
             Command::SetDestination { folder } => match self.set_destination(folder) {
                 Ok(settings) => on_event(self.settings(settings)),
                 Err(error) => on_event(Event::Rejected { error }),
@@ -501,8 +562,23 @@ impl Core {
         on_event: &mut dyn FnMut(Event),
         change: impl FnOnce(&mut queue::Entry),
     ) {
-        let (entry, saved) = self.change(|queue| queue.correct(id, change));
-        if let Some(entry) = entry {
+        self.correct_if(id, on_event, |entry| {
+            change(entry);
+            true
+        });
+    }
+
+    /// Como [`Self::correct`], mas só avisa se `change` disser que mudou algo.
+    fn correct_if(
+        &self,
+        id: BookId,
+        on_event: &mut dyn FnMut(Event),
+        change: impl FnOnce(&mut queue::Entry) -> bool,
+    ) {
+        let mut changed = false;
+        let (entry, saved) =
+            self.change(|queue| queue.correct(id, |entry| changed = change(entry)));
+        if let Some(entry) = entry.filter(|_| changed) {
             on_event(Event::Edited {
                 id,
                 info: entry.info(),

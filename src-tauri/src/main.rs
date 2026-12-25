@@ -7,7 +7,7 @@ mod update;
 
 use std::{path::PathBuf, sync::Arc};
 
-use tanko_core::{Command, Core, Event, Folders};
+use tanko_core::{Command, Core, Event, Folders, Internet};
 use tauri::{Manager, RunEvent, State, ipc::Channel};
 use update::Updates;
 
@@ -67,11 +67,12 @@ fn main() {
             let documents = paths
                 .document_dir()
                 .or_else(|_| paths.home_dir().map(|home| home.join("Documents")))?;
-            app.manage(Arc::new(Core::new(Folders {
+            let core = Core::new(Folders {
                 books: documents.join("Tankō"),
                 work: paths.app_cache_dir()?.join("trabalho"),
                 data: paths.app_data_dir()?,
-            })));
+            });
+            app.manage(Arc::new(core.with_web(Internet)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -36,6 +36,7 @@ export type Settings = {
   doublePages: DoublePages;
   adjustments: Adjustments;
   destination: string | null;
+  skipAuthorSearch: boolean;
 };
 
 export type Details = { title: string; series: string; volume: number | null; author: string };
@@ -74,6 +75,7 @@ export type CoreCommand =
   | { type: "setReadingDirection"; direction: ReadingDirection }
   | { type: "setDoublePages"; doublePages: DoublePages }
   | { type: "setAdjustments"; adjustments: Adjustments }
+  | { type: "setAuthorSearch"; enabled: boolean }
   | { type: "setDestination"; folder: string | null }
   | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean }
   | { type: "listProfiles" }

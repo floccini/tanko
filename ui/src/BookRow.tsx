@@ -1,7 +1,17 @@
 import { Button } from "@base-ui/react/button";
 import { Progress } from "@base-ui/react/progress";
-import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, X } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleSlash,
+  Clock,
+  ExternalLink,
+  LoaderCircle,
+  X,
+} from "lucide-react";
+import { useState } from "react";
 
+import { openSendToKindle, type SendToKindle } from "./core";
 import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import type { QueuedBook } from "./queue";
@@ -15,6 +25,29 @@ const icons = {
   skipped: <CircleSlash aria-hidden className="size-5 shrink-0 text-muted" />,
   failed: <CircleAlert aria-hidden className="size-5 shrink-0 text-danger" />,
 };
+
+function SendToKindleButton({ verdict }: { verdict: NonNullable<SendToKindle> }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div className="mt-1 text-sm">
+      {verdict === "tooLarge" && <p className="text-danger">{texts.sendToKindleTooLarge}</p>}
+      <Button
+        className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 font-medium hover:border-muted"
+        onClick={() =>
+          openSendToKindle().then(
+            () => setFailed(false),
+            () => setFailed(true),
+          )
+        }
+      >
+        {texts.sendToKindle}
+        <ExternalLink aria-hidden className="size-4" />
+      </Button>
+      {failed && <p className="mt-1 text-danger select-text">{texts.sendToKindleFailed}</p>}
+    </div>
+  );
+}
 
 export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => void }) {
   const { state } = book;
@@ -40,6 +73,9 @@ export function BookRow({ book, onRemove }: { book: QueuedBook; onRemove: () => 
         )}
         {state.step === "done" && (
           <p className="text-sm break-all text-muted select-text">{state.book}</p>
+        )}
+        {state.step === "done" && state.sendToKindle && (
+          <SendToKindleButton verdict={state.sendToKindle} />
         )}
         {state.step === "failed" && (
           <div className="mt-1 text-sm text-danger">

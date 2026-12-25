@@ -8,6 +8,7 @@ mod converter;
 mod destination;
 mod epub;
 mod error;
+mod format;
 mod natural;
 mod queue;
 mod settings;
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 pub use destination::Choice;
 use destination::Destination;
 pub use error::Error;
+pub use format::Format;
 pub use settings::Settings;
 use source::Source;
 
@@ -34,7 +36,7 @@ pub struct Folders {
     pub books: PathBuf,
     /// Área de trabalho, para arquivos intermediários.
     pub work: PathBuf,
-    /// Configurações, que permanecem entre sessões.
+    /// Dados do app que ficam entre uma sessão e outra.
     pub data: PathBuf,
 }
 
@@ -52,9 +54,11 @@ pub enum Command {
     Remove { id: BookId },
     /// Converte os Livros que esperam na Fila, um de cada vez. A falha de um
     /// não impede os outros. Quem entrar durante a conversão fica para a próxima.
-    ConvertQueue,
+    ConvertQueue { format: Format },
     /// Pede as configurações; a resposta é [`Event::Settings`].
     LoadSettings,
+    /// Lembra o Formato escolhido.
+    SetFormat { format: Format },
     /// Escolhe a pasta de destino, que fica lembrada; `None` volta à padrão.
     /// Vale a partir da próxima conversão.
     SetDestination { folder: Option<PathBuf> },
@@ -92,6 +96,9 @@ pub enum Event {
     Completed {
         id: BookId,
         book: PathBuf,
+        /// Preenchido quando o Livro é um EPUB.
+        #[serde(rename = "sendToKindle")]
+        send_to_kindle: Option<SendToKindle>,
     },
     Failed {
         id: BookId,
@@ -109,15 +116,45 @@ pub enum Event {
         id: BookId,
     },
     Settings {
-        /// A pasta onde os Livros são gravados.
+        settings: Settings,
+        /// A pasta onde os Livros são gravados: a escolhida ou a padrão.
         folder: PathBuf,
-        /// A pasta foi escolhida pelo usuário, não é a padrão.
-        custom: bool,
+    },
+    /// A escolha do Formato vale agora, mas não ficou guardada.
+    SettingsNotSaved {
+        error: Error,
     },
     /// Um comando que não é sobre um Livro falhou.
     Rejected {
         error: Error,
     },
+}
+
+/// Se a página do Send to Kindle aceita o EPUB gerado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SendToKindle {
+    Accepted,
+    TooLarge,
+}
+
+/// Limite por arquivo da página. Em milhões de bytes, a leitura mais cautelosa
+/// de "200 MB".
+const SEND_TO_KINDLE_LIMIT: u64 = 200 * 1000 * 1000;
+
+/// `None` quando o Livro não é um EPUB. Se o tamanho não puder ser lido, o
+/// Livro continua pronto e quem decide é a própria página.
+fn send_to_kindle(book: &Path, format: Format) -> Option<SendToKindle> {
+    (format == Format::Epub).then(|| {
+        if book
+            .metadata()
+            .is_ok_and(|m| m.len() > SEND_TO_KINDLE_LIMIT)
+        {
+            SendToKindle::TooLarge
+        } else {
+            SendToKindle::Accepted
+        }
+    })
 }
 
 /// A pergunta em aberto sobre um arquivo que já existe.
@@ -134,6 +171,7 @@ pub struct Core {
     queue: Mutex<queue::Queue>,
     question: Mutex<Question>,
     answered: Condvar,
+    saving: Mutex<()>,
 }
 
 /// Marca a Fila como livre ao fim da conversão, aconteça o que acontecer.
@@ -152,6 +190,7 @@ impl Core {
             queue: Mutex::default(),
             question: Mutex::default(),
             answered: Condvar::new(),
+            saving: Mutex::default(),
         }
     }
 
@@ -177,10 +216,11 @@ impl Core {
                     on_event(Event::Removed { id });
                 }
             }
-            Command::ConvertQueue => self.convert_queue(&mut on_event),
-            Command::LoadSettings => on_event(self.settings()),
+            Command::ConvertQueue { format } => self.convert_queue(format, &mut on_event),
+            Command::LoadSettings => on_event(self.settings(settings::load(&self.folders.data))),
+            Command::SetFormat { format } => on_event(self.set_format(format)),
             Command::SetDestination { folder } => match self.set_destination(folder) {
-                Ok(()) => on_event(self.settings()),
+                Ok(settings) => on_event(self.settings(settings)),
                 Err(error) => on_event(Event::Rejected { error }),
             },
             Command::ResolveConflict {
@@ -198,7 +238,18 @@ impl Core {
         }
     }
 
-    fn convert_queue(&self, on_event: &mut dyn FnMut(Event)) {
+    fn set_format(&self, format: Format) -> Event {
+        // Uma gravação de cada vez, para uma não desfazer a outra.
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        settings.format = format;
+        match settings::save(&self.folders.data, &settings) {
+            Ok(()) => self.settings(settings),
+            Err(error) => Event::SettingsNotSaved { error },
+        }
+    }
+
+    fn convert_queue(&self, format: Format, on_event: &mut dyn FnMut(Event)) {
         let pending = {
             let mut queue = self.queue();
             if queue.running {
@@ -216,10 +267,14 @@ impl Core {
                 continue;
             };
             on_event(Event::Started { id });
-            let result = self.convert(id, &source, &destination, &mut for_all, on_event);
+            let result = self.convert(id, &source, format, &destination, &mut for_all, on_event);
             self.queue().finish(id, matches!(result, Ok(Some(_))));
             on_event(match result {
-                Ok(Some(book)) => Event::Completed { id, book },
+                Ok(Some(book)) => Event::Completed {
+                    id,
+                    send_to_kindle: send_to_kindle(&book, format),
+                    book,
+                },
                 Ok(None) => Event::Skipped { id },
                 Err(error) => Event::Failed { id, error },
             });
@@ -230,6 +285,7 @@ impl Core {
         &self,
         id: BookId,
         source: &Source,
+        format: Format,
         destination: &Destination,
         for_all: &mut Option<Choice>,
         on_event: &mut dyn FnMut(Event),
@@ -243,6 +299,7 @@ impl Core {
                 &converter::KindlingMobi,
                 destination,
                 source,
+                format,
                 &mut |done, total| (on_event.borrow_mut())(Event::Progress { id, done, total }),
                 &mut |book| {
                     for_all.unwrap_or_else(|| {
@@ -283,7 +340,11 @@ impl Core {
     }
 
     fn destination(&self) -> Destination {
-        match settings::load(&self.folders.data).destination {
+        self.destination_for(settings::load(&self.folders.data).destination)
+    }
+
+    fn destination_for(&self, chosen: Option<PathBuf>) -> Destination {
+        match chosen {
             Some(dir) => Destination { dir, create: false },
             None => Destination {
                 dir: self.folders.books.clone(),
@@ -292,21 +353,22 @@ impl Core {
         }
     }
 
-    fn settings(&self) -> Event {
-        let destination = self.destination();
+    fn settings(&self, settings: Settings) -> Event {
         Event::Settings {
-            custom: !destination.create,
-            folder: destination.dir,
+            folder: self.destination_for(settings.destination.clone()).dir,
+            settings,
         }
     }
 
-    fn set_destination(&self, folder: Option<PathBuf>) -> Result<(), Error> {
+    fn set_destination(&self, folder: Option<PathBuf>) -> Result<Settings, Error> {
         if let Some(folder) = &folder {
             destination::check(folder)?;
         }
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
         settings.destination = folder;
-        settings::save(&self.folders.data, &settings)
+        settings::save(&self.folders.data, &settings)?;
+        Ok(settings)
     }
 
     fn question(&self) -> MutexGuard<'_, Question> {

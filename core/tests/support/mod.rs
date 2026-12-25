@@ -1,16 +1,16 @@
-//! Fontes geradas na hora e um leitor de MOBI independente do conversor.
+//! Fontes geradas na hora e leitores de Livros independentes de quem os grava.
 #![allow(dead_code)] // Cada arquivo de teste usa uma parte daqui.
 
 use std::{
     fs::File,
-    io::{Cursor, Write},
+    io::{Cursor, Read, Write},
     path::{Path, PathBuf},
 };
 
 use image::{ImageFormat, Rgb, RgbImage};
-use tanko_core::{Choice, Command, Core, Event, Folders};
+use tanko_core::{Choice, Command, Core, Event, Folders, Format};
 use tempfile::TempDir;
-use zip::{ZipWriter, write::SimpleFileOptions};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 pub fn run(core: &Core, command: Command) -> Vec<Event> {
     let mut events = Vec::new();
@@ -24,7 +24,12 @@ pub fn add(core: &Core, sources: &[&Path]) -> Vec<Event> {
 }
 
 pub fn convert_queue(core: &Core) -> Vec<Event> {
-    run(core, Command::ConvertQueue)
+    run(
+        core,
+        Command::ConvertQueue {
+            format: Format::default(),
+        },
+    )
 }
 
 /// Converte a Fila respondendo a cada conflito com `(escolha, aplicar a todos)`.
@@ -33,7 +38,10 @@ pub fn convert_answering(
     mut answer: impl FnMut(&Path) -> (Choice, bool),
 ) -> Vec<Event> {
     let mut events = Vec::new();
-    core.execute(Command::ConvertQueue, |event| {
+    let convert = Command::ConvertQueue {
+        format: Format::default(),
+    };
+    core.execute(convert, |event| {
         if let Event::Conflict { id, book } = &event {
             let (choice, apply_to_all) = answer(book);
             core.execute(
@@ -121,12 +129,24 @@ impl Sandbox {
         })
     }
 
-    /// Converte uma Fonte sozinha e devolve os eventos da conversão.
-    pub fn convert(&self, source: &Path) -> Vec<Event> {
-        self.convert_together(&[source])
+    /// Cada chamada usa um núcleo novo, como o app ao ser reaberto.
+    pub fn execute(&self, command: Command) -> Vec<Event> {
+        run(&self.core(), command)
     }
 
-    /// Põe na Fila o que foi solto em um mesmo gesto e converte.
+    /// Converte uma Fonte sozinha, no Formato padrão.
+    pub fn convert(&self, source: &Path) -> Vec<Event> {
+        self.convert_to(source, Format::default())
+    }
+
+    /// Converte uma Fonte sozinha e devolve os eventos da conversão.
+    pub fn convert_to(&self, source: &Path, format: Format) -> Vec<Event> {
+        let core = self.core();
+        add(&core, &[source]);
+        run(&core, Command::ConvertQueue { format })
+    }
+
+    /// Põe na Fila o que foi solto em um mesmo gesto e converte no Formato padrão.
     pub fn convert_together(&self, paths: &[&Path]) -> Vec<Event> {
         let core = self.core();
         add(&core, paths);
@@ -233,8 +253,8 @@ fn trim(mut record: &[u8], flags: usize) -> &[u8] {
     record
 }
 
-/// O que se lê de um MOBI duplo: metadados e as imagens na ordem de leitura.
-pub struct Mobi {
+/// O que se lê de um Livro: metadados e as imagens na ordem de leitura.
+pub struct Book {
     pub title: String,
     pub fixed_layout: bool,
     pub page_progression: String,
@@ -244,7 +264,16 @@ pub struct Mobi {
     pub chapters: Vec<(String, usize)>,
 }
 
-pub fn read_mobi(path: &Path) -> Mobi {
+pub fn read_mobi(path: &Path) -> Book {
+    read_kindle(path, false)
+}
+
+pub fn read_azw3(path: &Path) -> Book {
+    read_kindle(path, true)
+}
+
+/// Um MOBI duplo começa pela parte antiga e aponta para a KF8; um AZW3 é só a KF8.
+fn read_kindle(path: &Path, kf8_only: bool) -> Book {
     let data = std::fs::read(path).unwrap();
     assert_eq!(&data[60..68], b"BOOKMOBI");
     let count = be16(&data, 76);
@@ -254,9 +283,15 @@ pub fn read_mobi(path: &Path) -> Mobi {
         .collect();
     let records: Vec<&[u8]> = offsets.windows(2).map(|w| &data[w[0]..w[1]]).collect();
 
-    let old = records[0];
-    let first_image = be32(old, 108);
-    let boundary = be32(exth(old, 121).expect("MOBI sem a parte KF8"), 0);
+    let first = records[0];
+    let first_image = be32(first, 108);
+    let boundary = if kf8_only {
+        assert!(exth(first, 121).is_none(), "AZW3 com parte antiga");
+        0
+    } else {
+        assert!(be32(first, 36) < 8, "MOBI sem a parte antiga");
+        be32(exth(first, 121).expect("MOBI sem a parte KF8"), 0)
+    };
     let kf8 = records[boundary];
     assert_eq!(be32(kf8, 36), 8, "a parte moderna não é KF8");
 
@@ -281,7 +316,7 @@ pub fn read_mobi(path: &Path) -> Mobi {
         .collect();
 
     let string = |kind| String::from_utf8(exth(kf8, kind).unwrap().to_vec()).unwrap();
-    Mobi {
+    Book {
         title: {
             let (at, len) = (be32(kf8, 84), be32(kf8, 88));
             String::from_utf8(kf8[at..at + len].to_vec()).unwrap()
@@ -290,12 +325,93 @@ pub fn read_mobi(path: &Path) -> Mobi {
         page_progression: string(527),
         cover: without_density(records[first_image + be32(exth(kf8, 201).unwrap(), 0)]),
         pages,
-        // As demais entradas são as Páginas soltas que o conversor põe no índice.
         chapters: index(&records[boundary..])
             .into_iter()
             .filter(|(label, _)| !label.starts_with("Página "))
             .collect(),
     }
+}
+
+/// Os valores de um atributo, na ordem em que aparecem.
+fn attributes<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
+    xml.split(&format!(" {name}=\""))
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect()
+}
+
+fn entry(zip: &mut ZipArchive<File>, name: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    zip.by_name(name)
+        .unwrap_or_else(|_| panic!("o EPUB não tem {name}"))
+        .read_to_end(&mut data)
+        .unwrap();
+    data
+}
+
+pub fn read_epub(path: &Path) -> Book {
+    let mut zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
+    assert_eq!(entry(&mut zip, "mimetype"), b"application/epub+zip");
+    let text =
+        |zip: &mut ZipArchive<File>, name: &str| String::from_utf8(entry(zip, name)).unwrap();
+    let opf = text(&mut zip, "OEBPS/content.opf");
+
+    let items: Vec<&str> = opf.split("<item ").skip(1).collect();
+    let item = |id: &str| {
+        let found = items
+            .iter()
+            .find(|i| i.starts_with(&format!("id=\"{id}\"")));
+        attributes(found.expect("item fora do manifesto"), "href")[0]
+    };
+    let pages = attributes(&opf, "idref")
+        .into_iter()
+        .map(|id| {
+            let xhtml = text(&mut zip, &format!("OEBPS/{}", item(id)));
+            entry(&mut zip, &format!("OEBPS/{}", attributes(&xhtml, "src")[0]))
+        })
+        .collect();
+    let cover = items
+        .iter()
+        .find(|i| i.contains("properties=\"cover-image\""))
+        .expect("EPUB sem Capa");
+    let cover = entry(&mut zip, &format!("OEBPS/{}", attributes(cover, "href")[0]));
+    let nav = text(&mut zip, "OEBPS/nav.xhtml");
+
+    let between = |start: &str, end: &str| {
+        let rest = opf.split(start).nth(1).unwrap();
+        rest.split(end).next().unwrap().to_string()
+    };
+    Book {
+        title: between("<dc:title>", "</dc:title>").replace("&amp;", "&"),
+        fixed_layout: between("\"rendition:layout\">", "<") == "pre-paginated",
+        page_progression: attributes(&opf, "page-progression-direction")[0].into(),
+        cover,
+        pages,
+        chapters: epub_chapters(&mut zip, &opf, &nav),
+    }
+}
+
+/// Os Capítulos do índice do EPUB, cada um com a Página para onde aponta.
+fn epub_chapters(zip: &mut ZipArchive<File>, opf: &str, nav: &str) -> Vec<(String, usize)> {
+    assert!(nav.contains("epub:type=\"toc\""), "EPUB sem índice");
+    let spine: Vec<String> = attributes(opf, "idref")
+        .into_iter()
+        .map(|id| format!("{id}.xhtml"))
+        .collect();
+    assert!(
+        spine
+            .iter()
+            .all(|page| zip.index_for_name(&format!("OEBPS/{page}")).is_some())
+    );
+    nav.split("<a href=\"")
+        .skip(1)
+        .map(|link| {
+            let (target, rest) = link.split_once("\">").unwrap();
+            let label = rest.split("</a>").next().unwrap().replace("&amp;", "&");
+            let page = spine.iter().position(|p| p == target);
+            (label, page.expect("Capítulo fora do Livro"))
+        })
+        .collect()
 }
 
 /// Número de tamanho variável: o bit alto marca o último byte.

@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, Format};
 
 const FILE: &str = "configuracoes.json";
 
@@ -16,6 +16,7 @@ const FILE: &str = "configuracoes.json";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub format: Format,
     /// Pasta de destino escolhida; `None` é a pasta padrão.
     pub destination: Option<PathBuf>,
 }

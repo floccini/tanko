@@ -7,26 +7,38 @@ export type CoreError =
   | { kind: "unsupportedImage" | "corruptImage"; name: string }
   | { kind: "folderNotFound" | "folderDenied"; folder: string };
 
+export type Format = "mobi" | "azw3" | "epub";
+
+export type SendToKindle = "accepted" | "tooLarge" | null;
+
 export type CoreCommand =
   | { type: "add"; sources: string[] }
   | { type: "remove"; id: number }
-  | { type: "convertQueue" }
+  | { type: "convertQueue"; format: Format }
   | { type: "loadSettings" }
+  | { type: "setFormat"; format: Format }
   | { type: "setDestination"; folder: string | null }
   | { type: "resolveConflict"; id: number; choice: Choice; applyToAll: boolean };
 
 export type Choice = "replace" | "skip" | "keepBoth";
 
-export type CoreEvent =
+/** Os eventos de um Livro da Fila. */
+export type BookEvent =
   | { type: "added"; id: number; source: string; title: string }
   | { type: "removed" | "started"; id: number }
   | { type: "progress"; id: number; done: number; total: number }
-  | { type: "completed"; id: number; book: string }
+  | { type: "completed"; id: number; book: string; sendToKindle: SendToKindle }
   | { type: "failed"; id: number; error: CoreError }
+  | { type: "skipped"; id: number };
+
+export type CoreEvent =
+  | BookEvent
   | { type: "conflict"; id: number; book: string }
-  | { type: "skipped"; id: number }
-  | { type: "settings"; folder: string; custom: boolean }
+  | { type: "settings"; settings: { format: Format; destination: string | null }; folder: string }
+  | { type: "settingsNotSaved"; error: CoreError }
   | { type: "rejected"; error: CoreError };
+
+export const openSendToKindle = () => invoke<void>("open_send_to_kindle");
 
 /** Rejeita só quando o próprio comando não roda; a falha de um Livro é um evento. */
 export async function execute(command: CoreCommand, onEvent: (event: CoreEvent) => void) {

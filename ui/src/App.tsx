@@ -1,4 +1,6 @@
 import { Button } from "@base-ui/react/button";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { BookOpen } from "lucide-react";
@@ -6,17 +8,22 @@ import { useCallback, useEffect, useReducer, useState } from "react";
 
 import { BookRow } from "./BookRow";
 import { ConflictDialog } from "./ConflictDialog";
-import { execute, type Choice, type CoreCommand, type CoreEvent } from "./core";
+import { execute, type Choice, type CoreCommand, type CoreEvent, type Format } from "./core";
 import { errorText } from "./errors";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer } from "./queue";
 import { primary, quiet } from "./styles";
+
+const formats: Format[] = ["mobi", "azw3", "epub"];
 
 export function App() {
   const [books, dispatch] = useReducer(queueReducer, []);
   const [converting, setConverting] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // Vazio até o núcleo dizer qual foi a última escolha.
+  const [format, setChosenFormat] = useState<Format | null>(null);
+  const [formatNotSaved, setFormatNotSaved] = useState(false);
 
   const [conflict, setConflict] = useState<{ id: number; book: string } | null>(null);
   const [destination, setDestination] = useState<{ folder: string; custom: boolean } | null>(null);
@@ -27,7 +34,12 @@ export function App() {
         setConflict(event);
         break;
       case "settings":
-        setDestination(event);
+        setChosenFormat(event.settings.format);
+        setFormatNotSaved(false);
+        setDestination({ folder: event.folder, custom: event.settings.destination !== null });
+        break;
+      case "settingsNotSaved":
+        setFormatNotSaved(true);
         break;
       case "rejected":
         setBroken(errorText(event.error));
@@ -49,8 +61,6 @@ export function App() {
     [receive],
   );
 
-  useEffect(() => void send({ type: "loadSettings" }), [send]);
-
   const add = useCallback(
     (sources: string[]) => {
       if (sources.length > 0) void send({ type: "add", sources });
@@ -65,6 +75,15 @@ export function App() {
     });
     return () => void unlisten.then((stop) => stop());
   }, [add]);
+
+  useEffect(() => {
+    void send({ type: "loadSettings" });
+  }, [send]);
+
+  function chooseFormat(chosen: Format) {
+    setChosenFormat(chosen);
+    void send({ type: "setFormat", format: chosen });
+  }
 
   // A janela do Windows escolhe arquivos ou pastas, nunca os dois.
   async function chooseFiles() {
@@ -95,12 +114,14 @@ export function App() {
   }
 
   async function start() {
+    if (!format) return;
     setConverting(true);
-    await send({ type: "convertQueue" });
+    await send({ type: "convertQueue", format });
     setConverting(false);
   }
 
-  const count = (step: "done" | "failed" | "skipped") => books.filter((b) => b.state.step === step).length;
+  const count = (step: "done" | "failed" | "skipped") =>
+    books.filter((b) => b.state.step === step).length;
   const done = count("done");
   const failed = count("failed");
   const skipped = count("skipped");
@@ -155,13 +176,43 @@ export function App() {
       </section>
 
       <div aria-live="polite" className="text-sm empty:hidden">
-        {broken !== null && (
-          <p className="break-words text-danger select-text">{broken}</p>
-        )}
+        {broken !== null && <p className="break-words text-danger select-text">{broken}</p>}
         {!converting && done + failed + skipped > 0 && (
           <p>{texts.summary(done, failed, skipped)}</p>
         )}
       </div>
+
+      {format && (
+        <div>
+          <div className="flex items-center gap-3">
+            <span id="format-label" className="text-sm font-medium">
+              {texts.formatLabel}
+            </span>
+            <RadioGroup
+              aria-labelledby="format-label"
+              aria-describedby="format-help"
+              className="flex gap-1 rounded-lg border border-line p-1"
+              value={format}
+              onValueChange={(value) => chooseFormat(value as Format)}
+              disabled={converting}
+            >
+              {formats.map((option) => (
+                <Radio.Root
+                  key={option}
+                  value={option}
+                  className="cursor-pointer rounded-md px-3 py-1 text-sm text-muted hover:text-ink data-[checked]:bg-raised data-[checked]:font-semibold data-[checked]:text-ink data-[checked]:shadow-sm data-[disabled]:cursor-default data-[disabled]:opacity-50"
+                >
+                  {texts.formats[option].name}
+                </Radio.Root>
+              ))}
+            </RadioGroup>
+          </div>
+          <p id="format-help" className="mt-1 text-sm text-muted">
+            {texts.formats[format].help}
+          </p>
+          {formatNotSaved && <p className="text-sm text-danger">{texts.formatNotSaved}</p>}
+        </div>
+      )}
 
       <footer className="flex flex-col gap-3">
         {destination && (
@@ -185,15 +236,13 @@ export function App() {
         )}
         <Button
           className={`${primary} self-end`}
-          disabled={pending === 0 || converting}
+          disabled={!format || pending === 0 || converting}
           onClick={start}
         >
           {converting ? texts.converting : texts.convert}
         </Button>
       </footer>
-      {conflict && (
-        <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />
-      )}
+      {conflict && <ConflictDialog key={conflict.id} book={conflict.book} onChoose={resolve} />}
     </main>
   );
 }

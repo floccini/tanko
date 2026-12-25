@@ -13,7 +13,7 @@ use std::{
 use image::{ImageFormat, ImageReader, codecs::jpeg::JpegEncoder};
 
 use crate::{
-    Choice, Error, Folders,
+    Choice, Error, Folders, Format,
     converter::Converter,
     destination::{self, Destination},
     epub::EpubWriter,
@@ -87,6 +87,7 @@ pub fn make(
     converter: &dyn Converter,
     destination: &Destination,
     source: &Source,
+    format: Format,
     on_progress: &mut dyn FnMut(usize, usize),
     ask: &mut dyn FnMut(&Path) -> Choice,
 ) -> Result<Option<PathBuf>, Error> {
@@ -98,7 +99,7 @@ pub fn make(
     let name = destination::file_name(&title);
     let target = destination
         .dir
-        .join(format!("{name}.{}", converter.extension()));
+        .join(format!("{name}.{}", format.extension()));
     let choice = target.exists().then(|| ask(&target));
     if choice == Some(Choice::Skip) {
         return Ok(None);
@@ -129,9 +130,15 @@ pub fn make(
     }
     epub.finish(&title, &format!("urn:tanko:{:016x}", hash.finish()))?;
 
-    let built = work.0.join(format!("livro.{}", converter.extension()));
-    converter.convert(&epub_path, &built)?;
-    let path = destination.publish(&built, &name, converter.extension(), choice, ask)?;
+    // O EPUB é o próprio Livro; os outros Formatos saem dele.
+    let built = if format == Format::Epub {
+        epub_path
+    } else {
+        let built = work.0.join(format!("livro.{}", format.extension()));
+        converter.convert(&epub_path, &built, format == Format::Azw3)?;
+        built
+    };
+    let path = destination.publish(&built, &name, format.extension(), choice, ask)?;
     if path.is_some() {
         on_progress(total, total);
     }

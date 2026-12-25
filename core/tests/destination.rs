@@ -8,9 +8,15 @@ use std::{
 };
 
 use support::{Sandbox, add, convert_answering, convert_queue, jpeg, read_mobi, run};
-use tanko_core::{Choice, Command, Core, Error, Event};
+use tanko_core::{Choice, Command, Core, Error, Event, Format, Settings};
 
 const OLD: &[u8] = b"do usuario";
+
+fn convert_command() -> Command {
+    Command::ConvertQueue {
+        format: Format::Mobi,
+    }
+}
 
 fn source(sandbox: &Sandbox, name: &str) -> PathBuf {
     sandbox.cbz(name, &[("1.jpg", jpeg(10))])
@@ -98,7 +104,7 @@ fn nothing_happens_to_the_file_until_the_answer_comes() {
 
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            core.execute(Command::ConvertQueue, |event| {
+            core.execute(convert_command(), |event| {
                 if let Event::Conflict { id, book } = event {
                     asked.send((id, book)).unwrap();
                 }
@@ -132,7 +138,7 @@ fn a_file_that_appears_during_the_conversion_is_asked_about() {
     let target = sandbox.books().join("a.mobi");
 
     let mut events = Vec::new();
-    core.execute(Command::ConvertQueue, |event| {
+    core.execute(convert_command(), |event| {
         match &event {
             Event::Progress { done: 1, .. } => fs::write(&target, OLD).unwrap(),
             Event::Conflict { id, .. } => {
@@ -163,7 +169,10 @@ fn the_chosen_folder_is_used_and_remembered() {
     fs::create_dir(&chosen).unwrap();
     let chosen_event = Event::Settings {
         folder: chosen.clone(),
-        custom: true,
+        settings: Settings {
+            destination: Some(chosen.clone()),
+            ..Settings::default()
+        },
     };
 
     assert_eq!(
@@ -183,9 +192,57 @@ fn the_chosen_folder_is_used_and_remembered() {
         set_destination(&core, None),
         [Event::Settings {
             folder: sandbox.books(),
-            custom: false
+            settings: Settings::default()
         }]
     );
+}
+
+#[test]
+fn choosing_a_format_and_a_folder_keeps_both_and_asks_per_format() {
+    let sandbox = Sandbox::new();
+    let chosen = sandbox.dir.path().join("kindle");
+    fs::create_dir(&chosen).unwrap();
+    let core = sandbox.core();
+    set_destination(&core, Some(&chosen));
+    let epub = Format::Epub;
+
+    let events = run(&core, Command::SetFormat { format: epub });
+
+    assert_eq!(
+        events,
+        [Event::Settings {
+            folder: chosen.clone(),
+            settings: Settings {
+                format: epub,
+                destination: Some(chosen.clone())
+            }
+        }]
+    );
+    // Um MOBI com o mesmo nome não é conflito para o EPUB; um EPUB é.
+    fs::write(chosen.join("a.mobi"), OLD).unwrap();
+    fs::write(chosen.join("b.epub"), OLD).unwrap();
+    add(
+        &core,
+        &[&source(&sandbox, "a.cbz"), &source(&sandbox, "b.cbz")],
+    );
+    let mut asked_about = Vec::new();
+    core.execute(Command::ConvertQueue { format: epub }, |event| {
+        if let Event::Conflict { id, book } = event {
+            asked_about.push(book);
+            let choice = Choice::Skip;
+            run(
+                &core,
+                Command::ResolveConflict {
+                    id,
+                    choice,
+                    apply_to_all: false,
+                },
+            );
+        }
+    });
+
+    assert_eq!(asked_about, [chosen.join("b.epub")]);
+    assert_eq!(Sandbox::files_in(&chosen), ["a.epub", "a.mobi", "b.epub"]);
 }
 
 #[test]
@@ -271,7 +328,8 @@ fn titles_windows_would_refuse_become_valid_file_names() {
             events.last(),
             Some(&Event::Completed {
                 id: 1,
-                book: sandbox.books().join(expected)
+                book: sandbox.books().join(expected),
+                send_to_kindle: None
             }),
             "{name}"
         );

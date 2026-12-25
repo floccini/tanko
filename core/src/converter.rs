@@ -1,29 +1,22 @@
 //! A interface própria para o conversor (ADR 0002, proposto). Trocar a
-//! biblioteca, ou o Formato padrão (ADR 0003, proposto), mexe só aqui.
+//! biblioteca mexe só aqui.
 
 use std::{any::Any, path::Path};
 
 use crate::Error;
 
 pub trait Converter {
-    /// Extensão do Livro gerado.
-    fn extension(&self) -> &'static str;
-
-    /// Gera em `output` o Livro correspondente ao EPUB.
-    fn convert(&self, epub: &Path, output: &Path) -> Result<(), Error>;
+    /// Gera em `output` o Livro correspondente ao EPUB: um MOBI (formato
+    /// antigo e KF8 no mesmo arquivo) ou, com `kf8_only`, um AZW3.
+    fn convert(&self, epub: &Path, output: &Path, kf8_only: bool) -> Result<(), Error>;
 }
 
-/// MOBI duplo (formato antigo e KF8 no mesmo arquivo).
 pub struct KindlingMobi;
 
 impl Converter for KindlingMobi {
-    fn extension(&self) -> &'static str {
-        "mobi"
-    }
-
-    fn convert(&self, epub: &Path, output: &Path) -> Result<(), Error> {
+    fn convert(&self, epub: &Path, output: &Path, kf8_only: bool) -> Result<(), Error> {
         // A biblioteca é nova: um pânico nela vira falha deste Livro, não do app.
-        std::panic::catch_unwind(|| build(epub, output))
+        std::panic::catch_unwind(|| build(epub, output, kf8_only))
             .unwrap_or_else(|panic| Err(panic_message(&*panic)))
             .map_err(|detail| {
                 if is_disk_full(&detail) {
@@ -51,7 +44,7 @@ pub(crate) fn panic_message(panic: &(dyn Any + Send)) -> String {
         .unwrap_or_else(|| "erro interno do conversor".into())
 }
 
-fn build(epub: &Path, output: &Path) -> Result<(), String> {
+fn build(epub: &Path, output: &Path, kf8_only: bool) -> Result<(), String> {
     // Extrai ao lado do EPUB, que já está na área de trabalho deste Livro.
     let (dir, opf) = kindling::epub::extract_epub(epub).map_err(|e| e.to_string())?;
     let built = kindling::mobi::build_mobi(
@@ -61,8 +54,7 @@ fn build(epub: &Path, output: &Path) -> Result<(), String> {
         false, // include_cmet
         false, // no_hd_images: guarda o original quando passa de 128 KB
         false, // creator_tag
-        false, // kf8_only
-        None,  // doc_type
+        kf8_only, None,  // doc_type
         false, // kindle_limits
         true,  // self_check
         false, // kindlegen_parity

@@ -43,15 +43,12 @@ fn close(image: &DynamicImage, x: u32, y: u32, expected: [u8; 3]) {
 }
 
 #[test]
-fn paperwhite_2026_is_the_default_and_no_kindle_is_marked_tested() {
+fn paperwhite_2026_is_the_default() {
     let (profiles, selected) = listed(Sandbox::new().execute(tanko_core::Command::ListProfiles));
 
     assert_eq!(selected, "paperwhite-2026");
     let paperwhite = profiles.iter().find(|p| p.id == selected).unwrap();
     assert_eq!(paperwhite.screen, Some((1272, 1696)));
-    for profile in profiles.iter().filter(|p| p.screen.is_some()) {
-        assert!(!profile.tested, "{}", profile.name);
-    }
 }
 
 #[test]

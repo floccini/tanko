@@ -11,8 +11,6 @@ pub struct Profile {
     /// Largura e altura em pixels. `None` no Perfil "Original".
     pub screen: Option<(u32, u32)>,
     pub color: bool,
-    /// Se um Livro deste Perfil já foi conferido no aparelho.
-    pub tested: bool,
 }
 
 const fn kindle(
@@ -27,7 +25,6 @@ const fn kindle(
         name,
         screen: Some((width, height)),
         color,
-        tested: false,
     }
 }
 
@@ -80,8 +77,6 @@ pub const PROFILES: &[Profile] = &[
         name: "Original (não altera as imagens)",
         screen: None,
         color: true,
-        // Não é um aparelho, então não há o que marcar como não testado.
-        tested: true,
     },
 ];
 

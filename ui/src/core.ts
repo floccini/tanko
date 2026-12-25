@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type CoreError =
-  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "rarArchive" | "noImages" | "diskFull" }
+  | { kind: "sourceNotFound" | "unsupportedSource" | "passwordProtected" | "splitArchive" | "noImages" | "diskFull" }
   | { kind: "unreadableSource" | "write" | "converter"; detail: string }
   | { kind: "unsupportedImage" | "unknownProfile"; name: string }
   | { kind: "corruptImages" | "noReadableImages"; names: string[] }
@@ -14,7 +14,6 @@ export type Profile = {
   /** Largura e altura; `null` no Perfil "Original". */
   screen: [number, number] | null;
   color: boolean;
-  tested: boolean;
 };
 
 export type Format = "mobi" | "azw3" | "epub";

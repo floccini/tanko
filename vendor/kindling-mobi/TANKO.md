@@ -1,6 +1,7 @@
 # kindling-mobi 0.46.4, com alteração
 
-Cópia do crate publicado (https://github.com/open-greek/kindling, MIT, ver `LICENSE`),
+Cópia do crate publicado (https://github.com/open-greek/kindling, commit `696dde8`,
+MIT, © Open Greek, ver `LICENSE`),
 usada no lugar da original pelo `[patch.crates-io]` do `Cargo.toml` da raiz.
 
 - **Alteração:** em `src/kf8.rs`, `build_ncx_nodes` só cria entrada no índice para os

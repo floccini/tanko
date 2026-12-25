@@ -15,6 +15,7 @@ import { ConflictDialog } from "./ConflictDialog";
 import {
   execute,
   goesByCable,
+  notify,
   type Adjustments,
   showBook,
   type Choice,
@@ -78,6 +79,15 @@ export function App() {
       doneList.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }, [converting, summary.done]);
+
+  // Um aviso só, quando tudo o que foi pedido termina. Só com pulados, não há o
+  // que avisar: quem pulou foi o usuário.
+  useEffect(() => {
+    const { done, failed, skipped } = summary;
+    if (converting || done + failed === 0) return;
+    const title = done > 0 ? texts.finished : texts.finishedWithFailure;
+    notify(title, texts.summary(done, failed, skipped)).catch(console.error);
+  }, [converting, summary]);
 
   const notice = useCallback((text: string) => {
     setNotices((all) => (all.includes(text) ? all : [...all, text]));

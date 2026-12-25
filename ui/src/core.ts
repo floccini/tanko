@@ -189,6 +189,11 @@ export async function estimateEpub(id: number) {
   return answer.type === "epubEstimate" ? answer.estimate : null;
 }
 
+/** Mostra uma notificação do sistema. */
+export async function notify(title: string, body: string) {
+  await invoke("notify", { title, body });
+}
+
 /** Se há um Kindle ligado por cabo. */
 export async function detectKindle() {
   const answer = await ask({ type: "detectKindle" });

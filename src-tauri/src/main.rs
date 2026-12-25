@@ -3,6 +3,7 @@
 // Sem janela de console no Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notify;
 mod update;
 
 use std::{path::PathBuf, sync::Arc};
@@ -26,14 +27,18 @@ async fn execute(
     on_event: Channel<Event>,
 ) -> Result<(), String> {
     let core = Arc::clone(&core);
-    let _converting = matches!(
+    let converts = matches!(
         command,
         Command::ConvertQueue { .. }
             | Command::ConvertSelected { .. }
             | Command::ConvertAnyway { .. }
-            | Command::SendByCable { .. }
-    )
-    .then(|| updates.converting());
+    );
+    if converts {
+        notify::ask_permission();
+    }
+    // O envio por cabo também adia a atualização.
+    let _converting =
+        (converts || matches!(command, Command::SendByCable { .. })).then(|| updates.converting());
     // Fora da thread da interface, para a janela continuar respondendo.
     tauri::async_runtime::spawn_blocking(move || {
         core.execute(command, |event| {
@@ -82,6 +87,7 @@ fn main() {
             execute,
             show_book,
             open_send_to_kindle,
+            notify::notify,
             update::check_update
         ])
         .build(tauri::generate_context!())

@@ -148,13 +148,28 @@ function running() {
   }
 }
 
+const output = (command, args) => {
+  try {
+    return execFileSync(command, args, { encoding: "utf8" });
+  } catch (error) {
+    return `${command}: ${error.message}`;
+  }
+};
+
 // Pelo identificador, achado pela classe: o título tem acento e o wmctrl nem
-// sempre o casa.
-function closeWindow() {
-  const list = execFileSync("wmctrl", ["-l", "-x"], { encoding: "utf8" });
-  const window = list.split("\n").find((line) => /tanko/i.test(line));
-  if (!window) throw new Error(`não achei a janela do app entre:\n${list || "(nenhuma)"}`);
-  execFileSync("wmctrl", ["-i", "-c", window.split(/\s+/)[0]]);
+// sempre o casa. O processo existe antes da janela, então espera por ela.
+async function closeWindow() {
+  let found;
+  for (let i = 0; i < 90 && !found; i++) {
+    found = output("wmctrl", ["-l", "-x"]).split("\n").find((line) => /^0x.*tanko/i.test(line));
+    if (!found) await sleep(1);
+  }
+  if (!found) {
+    console.log(output("xwininfo", ["-root", "-tree"]));
+    console.log(output("ps", ["-ef"]));
+    throw new Error("não achei a janela do app");
+  }
+  execFileSync("wmctrl", ["-i", "-c", found.split(/\s+/)[0]]);
 }
 
 /** Abre o app, espera e pede para a janela fechar, como o usuário faria. */
@@ -169,7 +184,7 @@ async function openAndClose(wait) {
   check(running(), "o app continua aberto");
   if (windows) powershell("(Get-Process tanko).CloseMainWindow() | Out-Null");
   else if (mac) execFileSync("osascript", ["-e", 'tell application id "io.github.floccini.tanko" to quit']);
-  else closeWindow();
+  else await closeWindow();
   await until(() => !running(), 30, "o app fechar");
 }
 

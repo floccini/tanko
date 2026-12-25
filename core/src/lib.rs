@@ -112,6 +112,15 @@ pub enum Command {
     /// Desfaz uma Junção que ainda não foi convertida: os Livros voltam como
     /// eram. Responde com [`Event::Unjoined`].
     Unjoin { id: BookId },
+    /// Marca ou desmarca "Não dividir" em uma imagem da Fonte de um Livro que
+    /// espera na Fila (a chave vem de [`Event::Images`]): marcada, a Página
+    /// dupla sai inteira e girada. Responde com [`Event::Edited`].
+    #[serde(rename_all = "camelCase")]
+    SetKeepWhole {
+        id: BookId,
+        image: String,
+        keep_whole: bool,
+    },
     /// Pede as imagens da Fonte de um Livro; a resposta é [`Event::Images`].
     ListImages { id: BookId },
     /// Pede o preview de uma imagem da Fonte de um Livro (a chave vem de
@@ -275,6 +284,10 @@ pub enum Event {
         mime: &'static str,
         /// Os JPEGs das Páginas que saem dela, em base64, na ordem de leitura.
         pages: Vec<String>,
+        /// Se a imagem está marcada com "Não dividir"; `None` quando a opção
+        /// não vale para ela.
+        #[serde(rename = "keepWhole")]
+        keep_whole: Option<bool>,
     },
     /// Essa imagem não pode ser mostrada. As outras continuam valendo.
     ImagePreviewFailed {
@@ -933,6 +946,17 @@ impl Core {
                 self.correct(id, &mut on_event, |entry| entry.reorder(&parts));
             }
             Command::Unjoin { id } => self.unjoin(id, &mut on_event),
+            Command::SetKeepWhole {
+                id,
+                image,
+                keep_whole,
+            } => self.correct(id, &mut on_event, |entry| {
+                if keep_whole {
+                    entry.whole.insert(image);
+                } else {
+                    entry.whole.remove(&image);
+                }
+            }),
             Command::ListImages { id } => self.list_images(id, &mut on_event),
             Command::PreviewImage { id, image, session } => {
                 self.preview_image(id, image, session, &mut on_event);
@@ -1456,6 +1480,7 @@ impl Core {
                     details: &next.details,
                     cover: next.cover.as_deref(),
                     external_cover: external_cover.as_deref(),
+                    whole: &next.whole,
                 },
                 options,
                 self.limit,

@@ -172,8 +172,6 @@ export const texts = {
     keepBoth: "Manter os dois",
   },
   profile: "Perfil",
-  untested: "não testado",
-  untestedHint: "Este Perfil ainda não foi conferido no aparelho.",
   convert: "Converter",
   converting: "Convertendo…",
   errors: {

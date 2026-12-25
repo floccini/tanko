@@ -15,7 +15,6 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > certeza da obra, a Capa é a primeira imagem e o Livro sem autor sai assinado "Tankō".
 > Dois ou mais Livros da Fila podem ser juntados em um só, com cada Fonte como Capítulo; a ordem pode
 > ser mudada, e a Junção desfeita antes de converter.
-> O MOBI como padrão é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
 
 ## Objetivo do MVP
 

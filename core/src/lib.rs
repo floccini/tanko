@@ -1161,12 +1161,13 @@ impl Core {
             let mut measured: Option<(BookId, u64)> = None;
             loop {
                 while active.len() < self.parallel {
+                    let busy: Vec<BookId> = active.keys().copied().collect();
                     let pick = {
                         let mut queue = self.queue();
                         // A busca da Capa é esperada, para o Livro não sair
                         // sem ela.
                         let searching = self.searching();
-                        queue.candidate(|id| searching.contains_key(&id), active.is_empty())
+                        queue.candidate(|id| searching.contains_key(&id), &busy)
                     };
                     let (id, source) = match pick {
                         queue::Pick::Book(id, source) => (id, source),

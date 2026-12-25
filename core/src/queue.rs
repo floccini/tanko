@@ -365,9 +365,9 @@ impl Queue {
 
     /// O próximo Livro que pode começar. Os que `held` segura ficam para
     /// depois, assim como os que dariam o mesmo arquivo de um em andamento:
-    /// juntos, um não veria o arquivo do outro. Com `idle`, nada está sendo
-    /// convertido, e não haver mais pedidos encerra a conversão.
-    pub fn candidate(&mut self, held: impl Fn(BookId) -> bool, idle: bool) -> Pick {
+    /// juntos, um não veria o arquivo do outro. `busy` são os que ainda não
+    /// avisaram que acabaram; sem eles nem pedidos, a conversão se encerra.
+    pub fn candidate(&mut self, held: impl Fn(BookId) -> bool, busy: &[BookId]) -> Pick {
         let Some(run) = &mut self.run else {
             return Pick::Over;
         };
@@ -377,19 +377,15 @@ impl Queue {
                 .iter()
                 .any(|e| e.id == job.id && e.book.is_none())
         });
-        if run.is_empty() && idle {
+        if run.is_empty() && busy.is_empty() {
             self.run = None;
             return Pick::Over;
         }
         let entry = |id| self.entries.iter().find(|e| e.id == id);
         // Sem maiúsculas: no Windows são o mesmo arquivo.
         let name = |e: &Entry| destination::file_name(&e.details.name()).to_lowercase();
-        let mut taken: HashSet<String> = self
-            .current
-            .iter()
-            .filter_map(|&id| entry(id))
-            .map(name)
-            .collect();
+        let mut taken: HashSet<String> =
+            busy.iter().filter_map(|&id| entry(id)).map(name).collect();
         for job in run.iter() {
             let Some(entry) = entry(job.id) else { continue };
             // Quem fica para depois guarda o nome, para sair antes do xará.

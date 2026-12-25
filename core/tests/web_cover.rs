@@ -25,6 +25,8 @@ struct Service {
     /// O MangaDex aponta para outra obra do AniList.
     stranger: bool,
     offline: bool,
+    /// A obra tem uma capa só, sem número de volume.
+    one_shot: bool,
 }
 
 /// Os tons das capas dos volumes 1 e 2.
@@ -52,6 +54,10 @@ impl Web for Service {
         }
         if url.starts_with("https://api.mangadex.org/cover?") {
             let cover = |volume: &str, locale: &str, file: &str| json!({ "attributes": { "volume": volume, "locale": locale, "fileName": file } });
+            if self.one_shot {
+                let single = json!({ "volume": null, "locale": "ja", "fileName": "1.jpg" });
+                return answer(json!([{ "attributes": single }]));
+            }
             return answer(json!([
                 cover("1", "en", "ingles.jpg"),
                 cover("1", "ja", "1.jpg"),
@@ -265,6 +271,22 @@ fn without_certainty_or_network_the_first_image_is_the_cover() {
         assert_eq!(latest(&events).web_cover, None, "{name}");
         let title = latest(&events).name;
         assert_tone(cover_of(&sandbox, &core, &title), 40);
+    }
+}
+
+#[test]
+fn a_one_shot_has_its_only_cover_without_a_volume_number() {
+    for (name, found) in [("Obra Longa", true), ("Obra Longa v02", false)] {
+        let sandbox = Sandbox::new();
+        let chapter = source(&sandbox, &format!("{name}.cbz"));
+        let service = Service {
+            one_shot: true,
+            ..Service::default()
+        };
+
+        let events = add(&core(&sandbox, &service), &[&chapter]);
+
+        assert_eq!(latest(&events).web_cover.is_some(), found, "{name}");
     }
 }
 

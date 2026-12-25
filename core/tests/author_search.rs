@@ -185,16 +185,44 @@ fn the_first_failure_ends_the_search() {
 }
 
 #[test]
-fn a_book_without_a_name_is_not_searched_and_a_known_author_stays() {
+fn a_book_without_a_name_is_not_searched_and_the_work_found_names_the_author() {
     let sandbox = Sandbox::new();
     let tagged = source(&sandbox, "[Fulana] Obra Longa.cbz");
     let number = source(&sandbox, "001.cbz");
     let service = Service::answering(&[obra()]);
     let core = sandbox.core().with_web(service.clone());
 
-    assert_eq!(authors(&core, &[&number, &tagged]), ["", "Fulana"]);
-    // O autor já é sabido; a busca é pela Capa.
+    // O "[Fulana]" do nome é um palpite: vale o autor da obra reconhecida.
+    assert_eq!(authors(&core, &[&number, &tagged]), ["", "Autora"]);
     assert_eq!(service.asked(), ["Obra Longa"]);
+}
+
+#[test]
+fn a_tag_in_the_name_stays_when_the_work_is_not_found() {
+    let sandbox = Sandbox::new();
+    let tagged = source(&sandbox, "[Fulana] Obra Longa.cbz");
+    let core = sandbox.core().with_web(Service::answering(&[]));
+
+    assert_eq!(authors(&core, &[&tagged]), ["Fulana"]);
+}
+
+#[test]
+fn a_scan_group_is_not_the_author_and_does_not_hide_the_work() {
+    for name in [
+        "[TCB Scans] Obra Longa [One-Shot].cbz",
+        "[MangaHere] Obra Longa 0-14.cbz",
+        "Obra Longa (Digital) (1r0n).cbz",
+    ] {
+        let sandbox = Sandbox::new();
+        let chapter = source(&sandbox, name);
+        assert_eq!(authors(&sandbox.core(), &[&chapter]), [""], "{name}");
+
+        let service = Service::answering(&[obra()]);
+        let core = Sandbox::new().core().with_web(service.clone());
+
+        assert_eq!(authors(&core, &[&chapter]), ["Autora"], "{name}");
+        assert_eq!(service.asked(), ["Obra Longa"], "{name}");
+    }
 }
 
 #[test]

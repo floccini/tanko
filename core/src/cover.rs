@@ -66,14 +66,15 @@ pub(crate) fn sweep(data: &Path, entries: &[Entry]) {
     }
 }
 
-/// A capa do volume na obra do MangaDex que é a mesma do AniList, de
-/// preferência a japonesa. `Ok(None)` se não houver; `Err` se o serviço não
+/// A capa do volume (sem ele, do primeiro) na obra do MangaDex que é a mesma do
+/// AniList, de preferência a japonesa. Uma obra sem volumes numerados, como um
+/// one-shot, tem uma capa só. `Ok(None)` se não houver; `Err` se o serviço não
 /// respondeu.
 pub(crate) fn find(
     web: &dyn Web,
     title: &str,
     anilist: u64,
-    volume: u32,
+    volume: Option<u32>,
 ) -> Result<Option<Vec<u8>>, String> {
     let query: String = title
         .bytes()
@@ -82,7 +83,7 @@ pub(crate) fn find(
             _ => format!("%{byte:02X}"),
         })
         .collect();
-    let works = get_json(web, &format!("{API}/manga?limit=20&title={query}"))?;
+    let works = get_json(web, &format!("{API}/manga?limit=100&title={query}"))?;
     let anilist = anilist.to_string();
     let Some(work) = items(&works)
         .iter()
@@ -91,7 +92,10 @@ pub(crate) fn find(
     else {
         return Ok(None);
     };
+    let wanted = volume.unwrap_or(1);
     let mut found: Option<String> = None;
+    let mut numbered = false;
+    let mut single: Option<String> = None;
     for page in 0..PAGES {
         let covers = get_json(
             web,
@@ -104,12 +108,17 @@ pub(crate) fn find(
         for cover in items(&covers) {
             let attributes = &cover["attributes"];
             // "1.1" é uma variante, e não o volume 1.
-            let of_volume = attributes["volume"]
-                .as_str()
-                .is_some_and(|v| v.parse() == Ok(volume));
-            let Some(file) = attributes["fileName"].as_str().filter(|_| of_volume) else {
+            let number = attributes["volume"].as_str();
+            numbered |= number.is_some();
+            let Some(file) = attributes["fileName"].as_str() else {
                 continue;
             };
+            if number.is_none() && (single.is_none() || attributes["locale"] == "ja") {
+                single = Some(file.to_string());
+            }
+            if !number.is_some_and(|v| v.parse() == Ok(wanted)) {
+                continue;
+            }
             if attributes["locale"] == "ja" {
                 japanese = Some(file.to_string());
                 break;
@@ -122,7 +131,10 @@ pub(crate) fn find(
             break;
         }
     }
-    let Some(file) = found else { return Ok(None) };
+    let single = single.filter(|_| volume.is_none() && !numbered);
+    let Some(file) = found.or(single) else {
+        return Ok(None);
+    };
     web.get(&format!("{UPLOADS}/{work}/{file}")).map(Some)
 }
 

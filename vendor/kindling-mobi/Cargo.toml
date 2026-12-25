@@ -1,0 +1,83 @@
+# Cópia do kindling-mobi 0.46.4 com uma alteração do Tankō. Ver TANKO.md.
+[package]
+edition = "2024"
+rust-version = "1.88"
+name = "kindling-mobi"
+version = "0.46.4"
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Kindle MOBI/AZW3 builder for dictionaries, books, and comics. Drop-in kindlegen replacement."
+homepage = "https://github.com/open-greek/kindling"
+keywords = [
+    "kindle",
+    "mobi",
+    "azw3",
+    "epub",
+    "ebook",
+]
+categories = [
+    "command-line-utilities",
+    "encoding",
+    "multimedia",
+]
+license = "MIT"
+repository = "https://github.com/open-greek/kindling"
+
+[lib]
+name = "kindling"
+path = "src/lib.rs"
+
+[dependencies.anyhow]
+version = "1.0.103"
+
+[dependencies.clap]
+version = "4"
+features = ["derive"]
+
+[dependencies.crossbeam-epoch]
+version = "0.9.20"
+
+[dependencies.ego-tree]
+version = "0.11"
+
+[dependencies.flate2]
+version = "1"
+
+[dependencies.image]
+version = "0.25"
+
+[dependencies.lightningcss]
+version = "1.0.0-alpha.71"
+default-features = false
+
+[dependencies.memchr]
+version = "2"
+
+[dependencies.quick-xml]
+version = "0.41"
+
+[dependencies.rayon]
+version = "1.10"
+
+[dependencies.regex]
+version = "1"
+
+[dependencies.scraper]
+version = "0.26"
+
+[dependencies.ttf-parser]
+version = "0.25.1"
+features = ["std"]
+default-features = false
+
+[dependencies.zip]
+version = "9.3.0"
+features = [
+    "deflate-flate2",
+    "deflate-zopfli",
+]
+default-features = false

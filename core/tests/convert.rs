@@ -466,6 +466,33 @@ fn the_same_source_keeps_cover_index_layout_and_direction_in_every_format() {
 }
 
 #[test]
+fn the_kindle_index_lists_chapters_and_not_pages() {
+    let sandbox = Sandbox::original();
+    let with_chapters = sandbox.cbz(
+        "dois.cbz",
+        &[
+            ("Cap 1/1.jpg", jpeg(10)),
+            ("Cap 1/2.jpg", jpeg(20)),
+            ("Cap 2/1.jpg", jpeg(30)),
+            ("Cap 2/2.jpg", jpeg(40)),
+        ],
+    );
+    // Sem Capítulos, sobra só a entrada do próprio Livro.
+    let without = sandbox.cbz("um.cbz", &[("1.jpg", jpeg(10)), ("2.jpg", jpeg(20))]);
+    type Read = fn(&Path) -> support::Book;
+    let formats: [(Format, Read); 2] = [(Format::Mobi, read_mobi), (Format::Azw3, read_azw3)];
+
+    for (format, read) in formats {
+        let index = |source| read(&book(&sandbox.convert_to(source, format))).chapters;
+        assert_eq!(
+            index(&with_chapters),
+            chapters(&[("Cap 1", 0), ("Cap 2", 2)])
+        );
+        assert_eq!(index(&without), chapters(&[("um", 0)]));
+    }
+}
+
+#[test]
 fn an_epub_over_200_mb_is_reported_as_too_large_for_send_to_kindle() {
     // O que vem depois do fim do JPEG é ignorado ao ler, mas pesa no arquivo.
     let mut heavy = jpeg(10);

@@ -354,10 +354,7 @@ fn read_kindle(path: &Path, kf8_only: bool) -> Book {
         page_progression: string(527),
         cover: without_density(records[first_image + be32(exth(kf8, 201).unwrap(), 0)]),
         pages,
-        chapters: index(&records[boundary..])
-            .into_iter()
-            .filter(|(label, _)| !label.starts_with("Página "))
-            .collect(),
+        chapters: index(&records[boundary..]),
     }
 }
 

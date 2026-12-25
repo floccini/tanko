@@ -6,7 +6,7 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 > Fonte em `Documentos\Tankō`, ou na pasta que você escolher, com as Páginas ajustadas ao Perfil do
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
-> limpar um Concluído não apaga o arquivo.
+> limpar um Concluído não apaga o arquivo. Quando a conversão termina, o sistema mostra uma notificação; no macOS, aceite o pedido de permissão na primeira vez.
 > Com um Kindle que aparece como unidade USB (como o Paperwhite 2018) ligado por cabo, um botão nos
 > Concluídos copia os MOBI e AZW3 para ele, com a Capa. O mesmo botão serve aos Kindles mais novos,
 > que usam MTP, no Linux e no Windows; no macOS o envio a eles fica de fora, e aos outros pode não

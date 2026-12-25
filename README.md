@@ -2,7 +2,7 @@
 
 App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
-> Em construção. Hoje o app recebe CBZ, ZIP, RAR, 7z, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
+> O app recebe CBZ, ZIP, CBR, RAR, CB7, 7z, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
 > Fonte em `Documentos\Tankō`, ou na pasta que você escolher, com as Páginas ajustadas ao Perfil do
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
@@ -88,3 +88,7 @@ git push origin v0.1.0
 O GitHub Actions roda os testes, gera os instaladores de Windows, Linux e macOS e publica a release. Se algo falhar, nada é publicado. A versão do app vem da tag, sem precisar editar arquivo.
 
 As atualizações são assinadas com os segredos `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, e a chave pública fica em `src-tauri/tauri.conf.json`. Sem a chave privada não dá mais para atualizar os apps já instalados: guarde uma cópia fora do GitHub.
+
+## Licença
+
+O código do Tankō é MIT (ver `LICENSE`). A leitura de RAR e CBR usa o código do UnRAR, que tem licença própria (`licencas/unrar.txt`) e não pode servir para criar um compactador RAR.

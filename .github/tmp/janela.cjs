@@ -10,15 +10,17 @@ let failed = 0;
 
 async function open() {
   const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' } });
+  let last;
   for (let i = 0; i < 60; i++) {
     try {
       const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
       const page = browser.contexts()[0].pages()[0];
       await page.getByText('Formato', { exact: true }).waitFor({ timeout: 20000 });
       return { app, browser, page };
-    } catch (e) { await sleep(1000); }
+    } catch (e) { last = e.message; await sleep(1000); }
   }
-  throw new Error('o app não abriu');
+  try { console.log(execSync('powershell -c "Get-CimInstance Win32_Process -Filter \\\"Name=\'msedgewebview2.exe\' or Name=\'tanko.exe\'\\\" | ForEach-Object CommandLine"').toString().slice(0, 3000)); } catch (e) { console.log(e.message); }
+  throw new Error(`o app não abriu: ${last}`);
 }
 async function close({ app, browser }) {
   await browser.close().catch(() => {});

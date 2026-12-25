@@ -17,6 +17,9 @@ function Instalar($pasta) {
     $r = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō'
     return (Get-ChildItem $r.InstallLocation.Trim('"') -Filter 'tanko.exe')[0].FullName
 }
+$chave = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+New-Item $chave -Force | Out-Null
+Set-ItemProperty $chave -Name 'tanko.exe' -Value '--remote-debugging-port=9222'
 node .github/tmp/janela.cjs (Instalar 'build-da-main') antes nao
-node .github/tmp/janela.cjs (Instalar 'target/release/bundle/nsis') depois sim
+node .github/tmp/janela.cjs (Instalar 'build-corrigido') depois sim
 if ($LASTEXITCODE -ne 0) { throw 'o build corrigido falhou' }

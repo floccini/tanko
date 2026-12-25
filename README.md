@@ -2,7 +2,7 @@
 
 App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
-> O app recebe CBZ, ZIP, CBR, RAR, CB7, 7z, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
+> O app recebe CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB de imagens, imagens ou pastas e grava um MOBI, AZW3 ou EPUB de cada
 > Fonte em `Documentos\Tankō`, ou na pasta que você escolher, com as Páginas ajustadas ao Perfil do
 > Kindle escolhido (os Perfis ficam em `core/src/profile.rs`). Se o arquivo já existe, pergunta se deve
 > substituir, pular ou manter os dois. A Fila e os Concluídos continuam lá quando o app é reaberto, e
@@ -25,7 +25,7 @@ App para Windows, Linux e macOS, feito em Rust, que converte mangás de vários 
 
 ## Objetivo do MVP
 
-- **Entrada:** CBZ, ZIP, CBR, RAR, CB7, 7z, imagens e pastas de imagens. Uma pasta com vários CBZ, ZIP, CBR, RAR, CB7 ou 7z põe um Livro por arquivo na Fila
+- **Entrada:** CBZ, ZIP, CBR, RAR, CB7, 7z, EPUB (uma imagem por página, sem DRM), imagens e pastas de imagens. Uma pasta com vários CBZ, ZIP, CBR, RAR, CB7, 7z ou EPUB põe um Livro por arquivo na Fila
 - **Saída:** MOBI ou AZW3 (USB) e EPUB (Send to Kindle; acima de 200 MB, em Partes)
 - **Primeiro modelo suportado:** Kindle Paperwhite
 

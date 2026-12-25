@@ -13,10 +13,15 @@ use crate::Details;
 const ADDRESS: &str = "https://graphql.anilist.co";
 
 /// Os romances ficam de fora: costumam ter o nome do mangá e outro autor.
-const QUERY: &str = "query($search:String){Page(perPage:10){media(search:$search,type:MANGA,format_not:NOVEL){title{romaji english native} synonyms staff(sort:RELEVANCE,perPage:10){edges{role node{name{full}}}}}}}";
+const QUERY: &str = "query($search:String){Page(perPage:10){media(search:$search,type:MANGA,format_not:NOVEL){popularity title{romaji english native} synonyms staff(sort:RELEVANCE,perPage:10){edges{role node{name{full}}}}}}}";
 
-/// As funções que fazem de alguém o autor, da melhor para a pior.
-const ROLES: [&str; 3] = ["story", "original story", "original creator"];
+/// As funções que fazem de alguém o autor. Numa adaptação, entram o autor da
+/// obra original e o do quadrinho.
+const ROLES: [&str; 3] = ["original creator", "original story", "story"];
+
+/// Entre obras de mesmo nome, só vale a que for tantas vezes mais lida que
+/// qualquer outra de outro autor.
+const DOMINANCE: u64 = 10;
 
 /// Palavras que anunciam o número de um capítulo.
 const CHAPTER_MARKS: [&str; 10] = [
@@ -129,40 +134,54 @@ fn key(name: &str) -> String {
         .collect()
 }
 
-/// O autor das obras com exatamente este nome, se todas concordam.
+/// O autor da obra com este nome. Quem tem o nome como título passa na frente
+/// de quem o tem só como apelido.
 fn author_of(answer: &Value, name: &str) -> Option<String> {
     let wanted = key(name);
-    let mut authors = answer["data"]["Page"]["media"]
-        .as_array()?
+    let is = |title: &Value| title.as_str().is_some_and(|title| key(title) == wanted);
+    let media = answer["data"]["Page"]["media"].as_array()?;
+    let mut found: Vec<&Value> = media
         .iter()
         .filter(|media| {
-            let titles = ["romaji", "english", "native"].map(|kind| &media["title"][kind]);
-            let synonyms = media["synonyms"].as_array().into_iter().flatten();
-            titles
-                .into_iter()
-                .chain(synonyms)
-                .filter_map(Value::as_str)
-                .any(|title| key(title) == wanted)
+            ["romaji", "english", "native"]
+                .iter()
+                .any(|&kind| is(&media["title"][kind]))
         })
-        .filter_map(credited);
-    let first = authors.next()?;
-    authors.all(|other| other == first).then_some(first)
+        .collect();
+    if found.is_empty() {
+        found = media
+            .iter()
+            .filter(|media| media["synonyms"].as_array().into_iter().flatten().any(is))
+            .collect();
+    }
+    let mut works: Vec<(u64, String)> = found
+        .into_iter()
+        .filter_map(|media| Some((media["popularity"].as_u64().unwrap_or(0), credited(media)?)))
+        .collect();
+    works.sort_by_key(|work| std::cmp::Reverse(work.0));
+    let (popularity, author) = works.first()?;
+    works
+        .iter()
+        .all(|(other, name)| name == author || other.saturating_mul(DOMINANCE) < *popularity)
+        .then(|| author.clone())
 }
 
 /// Quem assina a história de uma obra.
 fn credited(media: &Value) -> Option<String> {
     let staff = media["staff"]["edges"].as_array()?;
-    ROLES.iter().find_map(|wanted| {
-        let names: Vec<&str> = staff
-            .iter()
-            .filter(|edge| {
-                // "Story & Art (vol 1-3)" é "story".
-                let role = edge["role"].as_str().unwrap_or_default().to_lowercase();
-                let role = role.split(['&', '(']).next().unwrap_or_default().trim();
-                role == *wanted
-            })
-            .filter_map(|edge| edge["node"]["name"]["full"].as_str())
-            .collect();
-        (!names.is_empty()).then(|| names.join(", "))
-    })
+    let mut names: Vec<&str> = Vec::new();
+    for wanted in ROLES {
+        for edge in staff {
+            // "Story & Art (vol 1-3)" é "story".
+            let role = edge["role"].as_str().unwrap_or_default().to_lowercase();
+            let role = role.split(['&', '(']).next().unwrap_or_default().trim();
+            if role == wanted
+                && let Some(name) = edge["node"]["name"]["full"].as_str()
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
 }

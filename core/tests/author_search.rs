@@ -52,17 +52,18 @@ impl Web for Service {
     }
 }
 
-fn work(title: &str, staff: &[(&str, &str)]) -> Value {
+fn work(title: &str, popularity: u32, staff: &[(&str, &str)]) -> Value {
     let edges: Vec<Value> = staff
         .iter()
         .map(|(role, name)| json!({ "role": role, "node": { "name": { "full": name } } }))
         .collect();
-    json!({ "title": { "romaji": title, "english": null }, "synonyms": [], "staff": { "edges": edges } })
+    json!({ "popularity": popularity, "title": { "romaji": title, "english": null }, "synonyms": [], "staff": { "edges": edges } })
 }
 
 fn obra() -> Value {
     work(
         "Obra Longa",
+        1000,
         &[("Art", "Desenho"), ("Story (vol 1-3)", "Autora")],
     )
 }
@@ -109,11 +110,14 @@ fn chapters_of_one_series_ask_once_and_the_author_reaches_the_book() {
 fn a_doubtful_answer_is_not_used() {
     let cases = [
         // Nome parecido, mas não o mesmo.
-        vec![work("Obra Longa Gaiden", &[("Story", "Outra")])],
-        // Duas obras com o mesmo nome e autores diferentes.
-        vec![obra(), work("obra  longa", &[("Story & Art", "Outra")])],
+        vec![work("Obra Longa Gaiden", 9, &[("Story", "Outra")])],
+        // Duas obras com o mesmo nome, lidas em medida parecida.
+        vec![
+            obra(),
+            work("obra  longa", 500, &[("Story & Art", "Outra")]),
+        ],
         // Ninguém assina a história.
-        vec![work("Obra Longa", &[("Assistant", "Alguém")])],
+        vec![work("Obra Longa", 9, &[("Assistant", "Alguém")])],
         vec![],
     ];
     for media in cases {
@@ -123,6 +127,25 @@ fn a_doubtful_answer_is_not_used() {
 
         assert_eq!(authors(&core, &[&chapter]), [""], "{media:?}");
     }
+}
+
+#[test]
+fn the_well_known_work_wins_over_its_obscure_namesakes() {
+    let sandbox = Sandbox::new();
+    let chapter = source(&sandbox, "Obra Longa v01.cbz");
+    let mut nickname = work("Outra Coisa", 9000, &[("Story", "Apelido")]);
+    nickname["synonyms"] = json!(["Obra Longa"]);
+    let adapted = work(
+        "Obra Longa",
+        1000,
+        &[("Story & Art", "Desenho"), ("Original Story", "Romancista")],
+    );
+    let obscure = work("Obra Longa", 50, &[("Story & Art", "Outra")]);
+    let core = sandbox
+        .core()
+        .with_web(Service::answering(&[obscure, nickname, adapted]));
+
+    assert_eq!(authors(&core, &[&chapter]), ["Romancista, Desenho"]);
 }
 
 #[test]

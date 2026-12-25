@@ -21,7 +21,7 @@ App para Windows, feito em Rust, que converte mangás de vários formatos para o
 
 ## Instalar
 
-1. Na [página de releases](https://github.com/floccini/manga-kindle/releases/latest), baixe o arquivo `Tanko_x.y.z_x64-setup.exe`.
+1. Na [página de releases](https://github.com/floccini/tanko/releases/latest), baixe o arquivo `Tanko_x.y.z_x64-setup.exe`.
 2. Abra o arquivo. A instalação é só para o seu usuário e não pede senha de administrador.
 
 O instalador não tem assinatura digital paga, então o Windows pode avisar que não reconhece o app:

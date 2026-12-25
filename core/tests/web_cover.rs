@@ -27,6 +27,8 @@ struct Service {
     offline: bool,
     /// A obra tem uma capa só, sem número de volume.
     one_shot: bool,
+    /// O MangaDex só acha a obra pelo título em inglês.
+    english_only: bool,
 }
 
 /// Os tons das capas dos volumes 1 e 2.
@@ -36,7 +38,7 @@ impl Web for Service {
     fn post_json(&self, _url: &str, _body: &str) -> Result<String, String> {
         let media = json!([{
             "id": 7, "popularity": 10,
-            "title": { "romaji": "Obra Longa" }, "synonyms": [],
+            "title": { "romaji": "Obra Longa", "english": "Long Work" }, "synonyms": [],
             "staff": { "edges": [{ "role": "Story", "node": { "name": { "full": "Autora" } } }] },
         }]);
         Ok(json!({ "data": { "Page": { "media": media } } }).to_string())
@@ -49,6 +51,9 @@ impl Web for Service {
         }
         let answer = |data: Value| Ok(json!({ "data": data, "total": 4 }).to_string().into_bytes());
         if url.starts_with("https://api.mangadex.org/manga?") {
+            if self.english_only && !url.ends_with("title=Long%20Work") {
+                return answer(json!([]));
+            }
             let al = if self.stranger { "8" } else { "7" };
             return answer(json!([{ "id": "obra", "attributes": { "links": { "al": al } } }]));
         }
@@ -127,6 +132,8 @@ fn the_cover_of_the_volume_comes_from_the_internet() {
     for (name, expected) in [
         ("Obra Longa v02", WEB[1]),
         ("Obra Longa - Capítulo 5", WEB[0]),
+        // Vários volumes em um arquivo, com o site no nome.
+        ("Site.info_Obra Longa vol 01-06", WEB[0]),
     ] {
         let sandbox = Sandbox::new();
         let chapter = source(&sandbox, &format!("{name}.cbz"));
@@ -139,6 +146,20 @@ fn the_cover_of_the_volume_comes_from_the_internet() {
         let title = latest(&events).name;
         assert_tone(cover_of(&sandbox, &core, &title), expected);
     }
+}
+
+#[test]
+fn the_cover_is_found_by_another_title_of_the_work() {
+    let sandbox = Sandbox::new();
+    let chapter = source(&sandbox, "Obra Longa v02.cbz");
+    let service = Service {
+        english_only: true,
+        ..Service::default()
+    };
+
+    let events = add(&core(&sandbox, &service), &[&chapter]);
+
+    assert!(latest(&events).web_cover.is_some());
 }
 
 /// O que se avisa sobre a busca do Livro 1: `true` no começo, `false` no fim, e

@@ -663,16 +663,20 @@ impl Core {
                 changes
             });
             match work.id {
-                Some(work) => covers.push((id, key, work)),
+                Some(number) => covers.push((id, key, number, work.titles)),
                 None => searching.done(id),
             }
         }
         let mut images = HashMap::new();
-        for (id, key, work) in covers {
+        for (id, key, work, titles) in covers {
             let image = match images.entry((work, key.1)) {
                 Entry::Occupied(found) => found.into_mut(),
                 Entry::Vacant(slot) => {
-                    let Ok(image) = cover::find(web.as_ref(), &key.0, work, key.1) else {
+                    let names: Vec<&str> = std::iter::once(&key.0)
+                        .chain(&titles)
+                        .map(String::as_str)
+                        .collect();
+                    let Ok(image) = cover::find(web.as_ref(), &names, work, key.1) else {
                         return;
                     };
                     // O que não abrir como imagem não serve.

@@ -70,6 +70,22 @@ impl Sandbox {
         path
     }
 
+    /// Um ZIP com a entrada marcada como protegida por senha.
+    pub fn locked_zip(&self, name: &str, entry: &str, data: &[u8]) -> PathBuf {
+        let path = self.cbz(name, &[(entry, data.to_vec())]);
+        let mut zip = std::fs::read(&path).unwrap();
+        // Bit 0 das opções, no cabeçalho local e no do diretório central.
+        for i in 0..zip.len() - 4 {
+            match &zip[i..i + 4] {
+                b"PK\x03\x04" => zip[i + 6] |= 1,
+                b"PK\x01\x02" => zip[i + 8] |= 1,
+                _ => {}
+            }
+        }
+        std::fs::write(&path, zip).unwrap();
+        path
+    }
+
     pub fn data(&self) -> PathBuf {
         self.dir.path().join("dados")
     }
@@ -89,8 +105,13 @@ impl Sandbox {
 
     /// Converte uma Fonte sozinha e devolve os eventos da conversão.
     pub fn convert(&self, source: &Path) -> Vec<Event> {
+        self.convert_together(&[source])
+    }
+
+    /// Põe na Fila o que foi solto em um mesmo gesto e converte.
+    pub fn convert_together(&self, paths: &[&Path]) -> Vec<Event> {
         let core = self.core();
-        add(&core, &[source]);
+        add(&core, paths);
         convert_queue(&core)
     }
 
@@ -103,6 +124,14 @@ impl Sandbox {
         let sandbox = Self::new();
         sandbox.select("original");
         sandbox
+    }
+
+    /// Grava um arquivo solto, criando as pastas do caminho.
+    pub fn file(&self, name: &str, data: &[u8]) -> PathBuf {
+        let path = self.dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        path
     }
 
     pub fn files_in(dir: &Path) -> Vec<String> {
@@ -204,6 +233,8 @@ pub struct Mobi {
     pub page_progression: String,
     pub cover: Vec<u8>,
     pub pages: Vec<Vec<u8>>,
+    /// Capítulos do índice: nome e Página (a partir de 0) onde começam.
+    pub chapters: Vec<(String, usize)>,
 }
 
 pub fn read_mobi(path: &Path) -> Mobi {
@@ -252,5 +283,79 @@ pub fn read_mobi(path: &Path) -> Mobi {
         page_progression: string(527),
         cover: without_density(records[first_image + be32(exth(kf8, 201).unwrap(), 0)]),
         pages,
+        // As demais entradas são as Páginas soltas que o conversor põe no índice.
+        chapters: index(&records[boundary..])
+            .into_iter()
+            .filter(|(label, _)| !label.starts_with("Página "))
+            .collect(),
     }
+}
+
+/// Número de tamanho variável: o bit alto marca o último byte.
+fn varint(data: &[u8], at: &mut usize) -> usize {
+    let mut value = 0;
+    loop {
+        let byte = data[*at];
+        *at += 1;
+        value = (value << 7) | usize::from(byte & 0x7f);
+        if byte & 0x80 != 0 {
+            return value;
+        }
+    }
+}
+
+/// O índice (NCX) da parte KF8: nome e Página de destino, na ordem das Páginas.
+fn index(kf8: &[&[u8]]) -> Vec<(String, usize)> {
+    let first = be32(kf8[0], 244);
+    let primary = kf8[first];
+    let tagx = &primary[be32(primary, 4)..];
+    assert_eq!(&tagx[..4], b"TAGX");
+    let control_bytes = be32(tagx, 8);
+    // (etiqueta, valores por ocorrência, máscara) de cada campo de uma entrada.
+    let tags: Vec<[u8; 4]> = tagx[12..be32(tagx, 4)]
+        .chunks(4)
+        .map(|c| c.try_into().unwrap())
+        .collect();
+    let data_records = be32(primary, 24);
+    let labels = kf8[first + 1 + data_records];
+
+    let mut entries = Vec::new();
+    for record in &kf8[first + 1..first + 1 + data_records] {
+        let idxt = be32(record, 20);
+        for n in 0..be32(record, 24) {
+            let mut at = be16(record, idxt + 4 + n * 2);
+            at += 1 + usize::from(record[at]);
+            let control = &record[at..at + control_bytes];
+            at += control_bytes;
+            let (mut byte, mut present) = (0, Vec::new());
+            for &[tag, per_entry, mask, end] in &tags {
+                if end == 1 {
+                    byte += 1;
+                    continue;
+                }
+                let bits = control[byte] & mask;
+                if bits != 0 {
+                    let count = usize::from(bits >> mask.trailing_zeros());
+                    present.push((tag, usize::from(per_entry) * count));
+                }
+            }
+            let (mut label, mut page) = (None, None);
+            for (tag, count) in present {
+                let values: Vec<usize> = (0..count).map(|_| varint(record, &mut at)).collect();
+                match tag {
+                    3 => {
+                        let mut at = values[0];
+                        let len = varint(labels, &mut at);
+                        label = Some(String::from_utf8(labels[at..at + len].to_vec()).unwrap());
+                    }
+                    // Cada Página é um fragmento, então o número dele é o dela.
+                    6 => page = Some(values[0]),
+                    _ => {}
+                }
+            }
+            entries.push((label.unwrap(), page.unwrap()));
+        }
+    }
+    entries.sort_by_key(|e| e.1);
+    entries
 }

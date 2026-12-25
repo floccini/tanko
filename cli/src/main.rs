@@ -4,7 +4,7 @@ use std::{cell::Cell, path::PathBuf, process::ExitCode};
 
 use tanko_core::{Command, Core, Event, Folders};
 
-const USAGE: &str = "uso: tanko-cli [--perfil <id>] <fonte.cbz> [pasta de destino]";
+const USAGE: &str = "uso: tanko-cli [--perfil <id>] <CBZ, ZIP, pasta ou imagem> [pasta de destino]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();

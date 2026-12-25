@@ -2,8 +2,9 @@
 
 App para Windows, feito em Rust, que converte mangás de vários formatos para o Kindle.
 
-> Em construção. Hoje o app recebe um ou vários CBZ e grava de cada um, em `Documentos\Tankō`, um MOBI
-> ajustado ao Perfil do Kindle escolhido (os Perfis ficam em `core/src/profile.rs`).
+> Em construção. Hoje o app recebe CBZ, ZIP, imagens ou pastas e grava de cada Fonte, em
+> `Documentos\Tankō`, um MOBI ajustado ao Perfil do Kindle escolhido (os Perfis ficam em
+> `core/src/profile.rs`).
 > O MOBI é provisório: os Formatos ainda dependem do teste em um Kindle (ADRs 0002 e 0003).
 
 ## Objetivo do MVP

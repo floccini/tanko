@@ -1,11 +1,14 @@
 /** Todos os textos da interface. Outro idioma é outro arquivo com este formato. */
 export const texts = {
-  dropTitle: "Solte seus CBZ aqui",
-  dropHint: "Cada arquivo vira um Livro em MOBI para o Kindle.",
-  choose: "Escolher arquivos",
-  chooseMore: "Adicionar",
-  dialogTitle: "Escolher arquivos CBZ",
-  dialogFilter: "Mangá em CBZ",
+  dropTitle: "Solte o mangá aqui",
+  dropHint: "CBZ, ZIP, imagens ou pastas. Cada Fonte vira um Livro em MOBI para o Kindle.",
+  chooseFiles: "Escolher arquivos",
+  chooseFolder: "Escolher pasta",
+  addFiles: "Adicionar arquivos",
+  addFolder: "Adicionar pasta",
+  filesDialogTitle: "Escolher CBZ, ZIP ou imagens",
+  folderDialogTitle: "Escolher uma pasta de imagens",
+  dialogFilter: "CBZ, ZIP e imagens",
   queue: (count: number) => (count === 1 ? "Fila: 1 Livro" : `Fila: ${count} Livros`),
   states: {
     waiting: "Na Fila",
@@ -29,13 +32,16 @@ export const texts = {
   convert: "Converter",
   converting: "Convertendo…",
   errors: {
-    sourceNotFound: () => "Não achei este arquivo. Ele pode ter sido movido ou apagado.",
-    unsupportedSource: () => "Por enquanto o Tankō só abre arquivos CBZ.",
-    unreadableSource: () => "Não consegui ler este CBZ. Ele pode estar danificado.",
-    passwordProtected: () => "Este CBZ tem senha. Extraia e compacte de novo sem senha.",
-    noImages: () => "Não há imagens JPEG, PNG ou WebP neste CBZ.",
+    sourceNotFound: () => "Não achei esta Fonte. Ela pode ter sido movida ou apagada.",
+    unsupportedSource: () =>
+      "O Tankō não abre este tipo de arquivo. Use CBZ, ZIP, uma pasta ou imagens JPEG, PNG ou WebP.",
+    unreadableSource: () => "Não consegui ler esta Fonte. O arquivo pode estar danificado.",
+    passwordProtected: () =>
+      "Este arquivo tem senha. Extraia as imagens com a senha e solte a pasta aqui.",
+    noImages: () =>
+      "Não há nenhuma imagem JPEG, PNG ou WebP aqui. Confira se escolheu a Fonte certa.",
     unsupportedImage: (name: string) =>
-      `A imagem “${name}” é de um tipo não aceito. Use JPEG, PNG ou WebP.`,
+      `A imagem “${name}” é de um tipo não aceito. Converta para JPEG, PNG ou WebP.`,
     corruptImage: (name: string) => `A imagem “${name}” está corrompida. Nenhum Livro foi gerado.`,
     write: () => "Não consegui gravar o Livro. Confira o espaço em disco e a pasta Documentos.",
     converter: () => "O conversor falhou ao gerar o Livro.",

@@ -1,6 +1,7 @@
 //! De uma Fonte a um Livro gravado.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::BufWriter,
@@ -15,7 +16,7 @@ use crate::{
     epub::EpubWriter,
     page,
     profile::{self, Profile},
-    source::Cbz,
+    source::{Pages, Source},
 };
 
 /// Pasta temporária de um Livro, apagada ao sair de escopo.
@@ -65,22 +66,15 @@ fn publish(built: &Path, dir: &Path, title: &str, extension: &str) -> Result<Pat
     Ok(path)
 }
 
-/// O título de um Livro: o nome da Fonte, sem a extensão.
-pub fn title(source: &Path) -> String {
-    source
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
-}
-
 pub fn make(
     folders: &Folders,
     converter: &dyn Converter,
-    source: &Path,
+    source: &Source,
     profile: &Profile,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Error> {
-    let mut cbz = Cbz::open(source)?;
-    let title = title(source);
+    let mut pages = Pages::open(source)?;
+    let title = source.title();
 
     let work = WorkDir::new(&folders.work)?;
     let epub_path = work.0.join("livro.epub");
@@ -92,11 +86,18 @@ pub fn make(
     let out = BufWriter::new(File::create(&epub_path).map_err(Error::write)?);
     let mut epub = EpubWriter::new(out, screen)?;
     // Um passo por Página e um para gravar o Livro.
-    let total = cbz.len() + 1;
+    let total = pages.len() + 1;
     let mut hash = DefaultHasher::new();
     title.hash(&mut hash);
-    for page in 0..cbz.len() {
-        let (name, data) = cbz.read(page)?;
+    let mut chapters = HashSet::new();
+    for page in 0..pages.len() {
+        if let Some(chapter) = pages.chapter(page)
+            && chapters.insert(chapter.clone())
+        {
+            chapter.hash(&mut hash);
+            epub.chapter(&chapter);
+        }
+        let (name, data) = pages.read(page)?;
         let page::Page {
             jpeg,
             width,

@@ -1,10 +1,11 @@
 import { Button } from "@base-ui/react/button";
+import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Check, Minus } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { AdvancedOptions, type Choices } from "./AdvancedOptions";
@@ -29,7 +30,7 @@ import { PanelFailure } from "./Failure";
 import { ProfileSelect, type Profiles } from "./ProfileSelect";
 import { texts } from "./i18n/pt-BR";
 import { queueReducer, type QueuedBook } from "./queue";
-import { primary, quiet } from "./styles";
+import { checkbox, primary, quiet } from "./styles";
 import { UpdateNotice } from "./UpdateNotice";
 
 const formats: Format[] = ["mobi", "azw3", "epub"];
@@ -343,6 +344,26 @@ export function App() {
                 </Button>
               </div>
             </div>
+            {joinable.length > 0 && (
+              // O recuo alinha esta caixinha com as das linhas.
+              <label className="-mb-1 flex w-fit cursor-pointer items-center gap-3 pl-[13px] text-sm">
+                <Checkbox.Root
+                  checked={chosen.length === joinable.length}
+                  indeterminate={chosen.length > 0 && chosen.length < joinable.length}
+                  onCheckedChange={(all) => setSelection(all ? joinable.map((b) => b.id) : [])}
+                  className={checkbox}
+                >
+                  <Checkbox.Indicator>
+                    {chosen.length === joinable.length ? (
+                      <Check aria-hidden className="size-4" />
+                    ) : (
+                      <Minus aria-hidden className="size-4" />
+                    )}
+                  </Checkbox.Indicator>
+                </Checkbox.Root>
+                {texts.join.selectAll}
+              </label>
+            )}
             {chosen.length === 1 && <p className="text-sm text-muted">{texts.join.hint}</p>}
             <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
               {pending.map(row)}
@@ -461,9 +482,21 @@ export function App() {
           <Button
             className={`${primary} ml-auto`}
             disabled={!format || pending.length === 0 || converting || saving}
-            onClick={() => format && void convert({ type: "convertQueue", format })}
+            // Com Livros marcados, só eles; sem nenhum, a Fila inteira.
+            onClick={() =>
+              format &&
+              void convert(
+                chosen.length > 0
+                  ? { type: "convertSelected", ids: chosen, format }
+                  : { type: "convertQueue", format },
+              )
+            }
           >
-            {converting ? texts.converting : texts.convert}
+            {converting
+              ? texts.converting
+              : chosen.length > 0
+                ? texts.join.convert(chosen.length)
+                : texts.convert}
           </Button>
         </div>
         <UpdateNotice />

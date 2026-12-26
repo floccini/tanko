@@ -33,6 +33,7 @@ Para Windows, Linux e macOS. Grátis e de código aberto.
 - **Capa e autor preenchidos sozinhos**, e você pode corrigir tudo antes de converter.
 - **Junta volumes ou capítulos** em um Livro só, com índice.
 - **Envia para o Kindle por cabo**, direto do app.
+- **Envia para o Calibre:** os Livros prontos entram na sua biblioteca pela pasta de adição automática.
 - **Não perde o trabalho:** a Fila e os Concluídos continuam lá quando você reabre o app.
 - **Se atualiza sozinho** (no Linux, só o AppImage).
 

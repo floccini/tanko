@@ -17,7 +17,7 @@ const files = run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-s
   .split("\0")
   .filter(Boolean);
 
-// --- Licenças (ADR 0004): o Tankō é MIT e não leva código GPL. ---
+// --- Licenças: o Tankō é MIT e não leva código GPL. ---
 
 const ALLOWED = new Set([
   "0BSD", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
@@ -66,20 +66,20 @@ function allowed(expression) {
 const cargo = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--locked"]));
 for (const { name, license } of cargo.packages) {
   if (!license || !allowed(license)) {
-    fail("Cargo.lock", `${name} tem licença "${license}", fora da lista (ADR 0004).`);
+    fail("Cargo.lock", `${name} tem licença "${license}", fora da lista.`);
   }
 }
 for (const [path, { license }] of Object.entries(json("package-lock.json").packages)) {
   if (path && (!license || !allowed(license))) {
-    fail("package-lock.json", `${path} tem licença "${license}", fora da lista (ADR 0004).`);
+    fail("package-lock.json", `${path} tem licença "${license}", fora da lista.`);
   }
 }
 const resources = json("src-tauri/tauri.conf.json").bundle.resources;
 if (!resources?.["../licencas/unrar.txt"]) {
-  fail("src-tauri/tauri.conf.json", "o instalador precisa levar licencas/unrar.txt (ADR 0004).");
+  fail("src-tauri/tauri.conf.json", "o instalador precisa levar licencas/unrar.txt.");
 }
 
-// --- O núcleo não conhece Tauri (ADR 0001). ---
+// --- O núcleo não conhece Tauri. ---
 
 const names = new Map(cargo.packages.map((p) => [p.id, p.name]));
 const nodes = new Map(cargo.resolve.nodes.map((n) => [n.id, n.dependencies]));
@@ -90,15 +90,15 @@ for (const id of reached) {
 }
 for (const id of reached) {
   if (/^tauri($|-)/.test(names.get(id))) {
-    fail("core/Cargo.toml", `tanko-core não pode depender de ${names.get(id)} (ADR 0001).`);
+    fail("core/Cargo.toml", `tanko-core não pode depender de ${names.get(id)}.`);
   }
 }
 
-// --- O conversor fica atrás da nossa interface (ADR 0002). ---
+// --- O conversor fica atrás da nossa interface. ---
 
 for (const file of files.filter((f) => /^(core|cli|src-tauri)\/.*\.rs$/.test(f))) {
   if (file !== "core/src/converter.rs" && /\bkindling(_mobi)?::/.test(read(file))) {
-    fail(file, "só core/src/converter.rs usa a biblioteca kindling-mobi (ADR 0002).");
+    fail(file, "só core/src/converter.rs usa a biblioteca kindling-mobi.");
   }
 }
 
@@ -113,7 +113,7 @@ for (const file of files.filter((f) => /^(core|cli|src-tauri)\/src\/.*\.rs$/.tes
 // --- Nenhum mangá no repositório: imagens e livros só nos lugares abaixo. ---
 
 const MEDIA = /\.(cbz|zip|cbr|rar|7z|cb7|epub|pdf|mobi|azw3?|jpe?g|png|webp|gif|bmp|avif|tiff?)$/i;
-const MEDIA_HOMES = ["core/tests/fixtures/", "src-tauri/icons/"];
+const MEDIA_HOMES = ["core/tests/fixtures/", "src-tauri/icons/", "docs/imagens/"];
 for (const file of files) {
   if (MEDIA.test(file) && !MEDIA_HOMES.some((home) => file.startsWith(home))) {
     fail(file, `imagens e livros só em ${MEDIA_HOMES.join(" ou ")}, e nunca de mangá comercial.`);

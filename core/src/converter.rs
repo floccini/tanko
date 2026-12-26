@@ -1,4 +1,4 @@
-//! A interface própria para o conversor (ADR 0002, proposto). Trocar a
+//! A interface própria para o conversor. Trocar a
 //! biblioteca mexe só aqui.
 
 use std::{any::Any, panic::AssertUnwindSafe, path::Path};

@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-# Fixado: a biblioteca é nova e fica isolada em converter.rs (ADR 0002, proposto).
+# Fixado: a biblioteca é nova e fica isolada em converter.rs.
 kindling-mobi = "=0.46.4"
 # Kindles que usam MTP (MIT ou Apache-2.0, sem bibliotecas do sistema). Fixado:
 # muda depressa, e fica isolado em mtp.rs.
@@ -23,7 +23,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "d
 # 7z e CB7 (Apache-2.0). Sem AES: arquivo com senha é recusado.
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
 tempfile = "3"
-# RAR e CBR: o código oficial do UnRAR, com licença própria (ver licencas/unrar.txt e ADR 0004).
+# RAR e CBR: o código oficial do UnRAR, com licença própria (ver licencas/unrar.txt: de graça em qualquer
+# programa que leia RAR, mas não para criar um compactador; vai no instalador).
 unrar = "0.5.8"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"

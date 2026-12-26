@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
-    /// O Formato padrão. Provisório: vem do ADR 0003, ainda proposto, e só se
+    /// O Formato padrão. Provisório: o AZW3 puro pode aparecer sem Capa no Kindle, e isso só se
     /// confirma no aparelho (issue #3). Para trocar, mova o `#[default]`.
     #[default]
     Mobi,

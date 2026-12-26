@@ -1,17 +1,7 @@
 # Tankō
 
-App para Windows, em Rust, que converte mangás para o Kindle.
+App (Rust + Tauri) que converte mangás para o Kindle.
 
-## Agent skills
-
-### Issue tracker
-
-Issues and specs live in GitHub Issues (`floccini/tanko`), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+- Precisam passar: `npm run check`, `npm run build`, `cargo fmt --all --check`, `cargo clippy -p tanko-core -p tanko-cli --all-targets -- -D warnings`, `cargo test`.
+- Não copie nem porte código GPL (Calibre; `image.py` e `dualmetafix.py` do KCC). A checagem só vê as dependências.
+- Nada de mangá comercial no repositório, nem como imagem de teste: elas são geradas pelo código.

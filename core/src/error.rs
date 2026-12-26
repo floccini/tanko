@@ -61,6 +61,10 @@ pub enum Error {
     },
     /// O arquivo do Livro pronto não está mais onde foi gravado.
     BookNotFound,
+    /// Ainda não foi escolhida a pasta de adição automática do Calibre.
+    NoCalibreFolder,
+    /// A pasta do Calibre é a dos Livros, e o Calibre apaga o que adiciona.
+    CalibreFolderIsDestination,
     Write {
         detail: String,
     },

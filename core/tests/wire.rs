@@ -18,6 +18,7 @@ fn the_screen_receives_the_settings_under_the_names_it_reads() {
         json!({
             "format": "mobi",
             "destination": null,
+            "calibreFolder": null,
             "profile": "",
             "readingDirection": "rtl",
             "doublePages": "split",

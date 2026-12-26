@@ -9,6 +9,7 @@
 mod adjust;
 mod author;
 mod book;
+mod calibre;
 mod converter;
 mod cover;
 mod destination;
@@ -204,6 +205,15 @@ pub enum Command {
     /// depois [`Event::Sent`], [`Event::SendSkipped`] ou [`Event::SendFailed`];
     /// no fim vem [`Event::SendFinished`]. Sem Kindle, [`Event::Rejected`].
     SendByCable { ids: Vec<BookId> },
+    /// Escolhe a pasta de adição automática do Calibre, que fica lembrada;
+    /// `None` esquece. Não pode ser a pasta de destino. Responde com
+    /// [`Event::Settings`] ou [`Event::Rejected`].
+    SetCalibreFolder { folder: Option<PathBuf> },
+    /// Copia para a pasta do Calibre os arquivos dos Livros dos Concluídos
+    /// pedidos, com todas as Partes. Cada um responde com
+    /// [`Event::CalibreSent`] ou [`Event::CalibreFailed`]; no fim vem
+    /// [`Event::CalibreFinished`]. Sem pasta escolhida, [`Event::Rejected`].
+    SendToCalibre { ids: Vec<BookId> },
     /// Responde a um [`Event::Conflict`] ou [`Event::DeviceConflict`]. Com `apply_to_all`, a escolha vale
     /// para os próximos conflitos da mesma conversão.
     #[serde(rename_all = "camelCase")]
@@ -437,6 +447,18 @@ pub enum Event {
         sent: usize,
         connected: bool,
     },
+    /// O Livro está na pasta do Calibre. Se o Calibre já o adicionou, o app
+    /// não sabe.
+    CalibreSent {
+        id: BookId,
+    },
+    CalibreFailed {
+        id: BookId,
+        error: Error,
+    },
+    CalibreFinished {
+        sent: usize,
+    },
     /// Um comando que não é de um Livro não pôde ser cumprido.
     Rejected {
         error: Error,
@@ -598,6 +620,8 @@ pub struct Core {
     asking: Mutex<()>,
     /// Um envio ao Kindle de cada vez.
     sending: Mutex<()>,
+    /// Uma entrega ao Calibre de cada vez.
+    delivering: Mutex<()>,
     saving: Mutex<()>,
     /// Quem está estimando e quem espera a vez.
     estimating: parallel::Turns,
@@ -764,6 +788,7 @@ impl Core {
             answered: Condvar::new(),
             asking: Mutex::default(),
             sending: Mutex::default(),
+            delivering: Mutex::default(),
             saving: Mutex::default(),
             estimating: parallel::Turns::default(),
             estimates: Mutex::default(),
@@ -1071,6 +1096,11 @@ impl Core {
                 connected: self.kindle_connected(),
             }),
             Command::SendByCable { ids } => self.send_by_cable(&ids, &mut on_event),
+            Command::SetCalibreFolder { folder } => match self.set_calibre_folder(folder) {
+                Ok(settings) => on_event(self.settings(settings)),
+                Err(error) => on_event(Event::Rejected { error }),
+            },
+            Command::SendToCalibre { ids } => self.send_to_calibre(&ids, &mut on_event),
             Command::ResolveConflict {
                 id,
                 choice,
@@ -1397,11 +1427,13 @@ impl Core {
             let queue = self.queue();
             // Durante uma conversão, o que está no disco não é sobra.
             if !queue.is_running() {
-                // A pasta escolhida também pode ter ficado com uma sobra.
-                book::remove_leftovers(
-                    &self.folders.work,
-                    &[&self.folders.books, &self.destination().dir],
-                );
+                // A pasta escolhida e a do Calibre também podem ter ficado com
+                // uma sobra.
+                let destination = self.destination().dir;
+                let calibre = settings::load(&self.folders.data).calibre_folder;
+                let mut folders = vec![self.folders.books.as_path(), &destination];
+                folders.extend(calibre.as_deref());
+                book::remove_leftovers(&self.folders.work, &folders);
             }
             queue.entries().to_vec()
         };
@@ -1813,9 +1845,73 @@ impl Core {
         }
         let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let mut settings = settings::load(&self.folders.data);
+        let chosen = self.destination_for(folder.clone()).dir;
+        if let Some(watched) = &settings.calibre_folder
+            && calibre::same_folder(&chosen, watched)
+        {
+            return Err(Error::CalibreFolderIsDestination);
+        }
         settings.destination = folder;
         settings::save(&self.folders.data, &settings)?;
         Ok(settings)
+    }
+
+    fn set_calibre_folder(&self, folder: Option<PathBuf>) -> Result<Settings, Error> {
+        if let Some(folder) = &folder {
+            destination::check(folder)?;
+        }
+        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = settings::load(&self.folders.data);
+        if let Some(folder) = &folder
+            && calibre::same_folder(
+                folder,
+                &self.destination_for(settings.destination.clone()).dir,
+            )
+        {
+            return Err(Error::CalibreFolderIsDestination);
+        }
+        settings.calibre_folder = folder;
+        settings::save(&self.folders.data, &settings)?;
+        Ok(settings)
+    }
+
+    fn send_to_calibre(&self, ids: &[BookId], on_event: &mut dyn FnMut(Event)) {
+        let _delivering = self
+            .delivering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(folder) = settings::load(&self.folders.data).calibre_folder else {
+            return on_event(Event::Rejected {
+                error: Error::NoCalibreFolder,
+            });
+        };
+        let books: Vec<(BookId, Vec<PathBuf>)> = {
+            let queue = self.queue();
+            ids.iter()
+                .filter_map(|&id| {
+                    let entry = queue.get(id)?;
+                    let book = entry.book.clone()?;
+                    let files = if entry.book_parts.is_empty() {
+                        vec![book]
+                    } else {
+                        entry.book_parts.clone()
+                    };
+                    Some((id, files))
+                })
+                .collect()
+        };
+        destination::remove_temporaries(&folder);
+        let mut sent = 0;
+        for (id, files) in books {
+            on_event(match calibre::deliver(&files, &folder) {
+                Ok(()) => {
+                    sent += 1;
+                    Event::CalibreSent { id }
+                }
+                Err(error) => Event::CalibreFailed { id, error },
+            });
+        }
+        on_event(Event::CalibreFinished { sent });
     }
 
     fn searching(&self) -> MutexGuard<'_, HashMap<BookId, usize>> {

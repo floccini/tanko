@@ -102,6 +102,23 @@ export const texts = {
       "Há um envio para o Kindle em andamento. Se fechar agora, o Livro não chega ao Kindle.",
     closeCancel: "Continuar enviando",
   },
+  calibre: {
+    name: "Calibre",
+    help: "Escolha a pasta de adição automática para enviar Livros prontos à sua biblioteca. No Calibre, ela é ligada em Preferências > Adicionar livros > Adição automática (Preferences > Adding books > Automatic adding).",
+    warning: "O Calibre apaga da pasta o que adiciona: use uma pasta só para isso.",
+    choose: "Escolher pasta",
+    change: "Trocar pasta",
+    forget: "Não usar",
+    dialogTitle: "Escolher a pasta de adição automática do Calibre",
+    send: "Enviar para o Calibre",
+    sendAll: "Enviar todos para o Calibre",
+    sending: "Copiando para a pasta do Calibre…",
+    sent: "Entregue à pasta do Calibre. Ele adiciona na hora, ou quando for aberto.",
+    folderNotFound: (folder: string) =>
+      `A pasta do Calibre “${folder}” não existe. Escolha outra em “Avançado”.`,
+    folderDenied: (folder: string) =>
+      `Sem permissão para gravar em “${folder}”. Escolha outra pasta do Calibre em “Avançado”.`,
+  },
   sendToKindle: "Abrir o Send to Kindle",
   sendToKindleTooLarge:
     "Este EPUB passa de 200 MB e a página do Send to Kindle vai recusá-lo. Para copiar por cabo, converta em MOBI.",
@@ -277,6 +294,9 @@ export const texts = {
       "O Kindle recusou a cópia. Desconecte, conecte o cabo e envie de novo.",
     bookNotFound: () =>
       "Não achei o arquivo do Livro. Ele pode ter sido movido ou apagado.",
+    noCalibreFolder: () => "Escolha a pasta do Calibre em “Avançado”.",
+    calibreFolderIsDestination: () =>
+      "A pasta do Calibre não pode ser a mesma dos Livros: o Calibre apaga o que adiciona. Use pastas diferentes.",
     unexpected: () => "Algo deu errado na conversão.",
   },
   detail: "Detalhe técnico",

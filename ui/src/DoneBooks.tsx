@@ -14,12 +14,26 @@ type Props = {
   /** Ausente sem Kindle ligado ou sem Livro que vá por cabo. */
   onSendAll?: () => void;
   sending: boolean;
+  /** Ausente sem a pasta do Calibre escolhida. */
+  onSendAllCalibre?: () => void;
+  sendingCalibre: boolean;
   ref: Ref<HTMLDivElement>;
   children: ReactNode;
 };
 
 /** Os Concluídos, na mesma rolagem da Fila, o mais recente primeiro. */
-export function DoneBooks({ count, open, onOpenChange, onClear, onSendAll, sending, ref, children }: Props) {
+export function DoneBooks({
+  count,
+  open,
+  onOpenChange,
+  onClear,
+  onSendAll,
+  sending,
+  onSendAllCalibre,
+  sendingCalibre,
+  ref,
+  children,
+}: Props) {
   return (
     <Collapsible.Root
       ref={ref}
@@ -39,6 +53,11 @@ export function DoneBooks({ count, open, onOpenChange, onClear, onSendAll, sendi
           {onSendAll && (
             <Button className={quiet} disabled={sending} onClick={onSendAll}>
               {texts.cable.sendAll}
+            </Button>
+          )}
+          {onSendAllCalibre && (
+            <Button className={quiet} disabled={sendingCalibre} onClick={onSendAllCalibre}>
+              {texts.calibre.sendAll}
             </Button>
           )}
           <Button
